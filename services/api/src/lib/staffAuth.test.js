@@ -53,6 +53,10 @@ describe('staffAuth helpers', () => {
     expect(roleAllowsRequest('finance', 'POST', '/participants/placeholders')).toBe(false);
     expect(roleAllowsRequest('front_desk', 'POST', '/billing/subscriptions')).toBe(true);
     expect(roleAllowsRequest('finance', 'POST', '/billing/subscriptions')).toBe(true);
+    expect(roleAllowsRequest('front_desk', 'POST', '/billing/subscription-plan-change')).toBe(true);
+    expect(roleAllowsRequest('finance', 'POST', '/billing/subscription-plan-change')).toBe(true);
+    expect(roleAllowsRequest('front_desk', 'POST', '/billing/subscription-upgrade')).toBe(false);
+    expect(roleAllowsRequest('finance', 'POST', '/billing/subscription-upgrade')).toBe(true);
     expect(roleAllowsRequest('front_desk', 'GET', '/billing/plans')).toBe(true);
     expect(roleAllowsRequest('front_desk', 'GET', '/billing/subscriptions/current')).toBe(true);
     expect(roleAllowsRequest('front_desk', 'GET', '/billing/enrollment-board')).toBe(true);
@@ -64,6 +68,15 @@ describe('staffAuth helpers', () => {
       'owner',
       'finance',
       'front_desk',
+    ]);
+    expect(rolesAllowedForRequest('POST', '/billing/subscription-plan-change')).toEqual([
+      'owner',
+      'finance',
+      'front_desk',
+    ]);
+    expect(rolesAllowedForRequest('POST', '/billing/subscription-upgrade')).toEqual([
+      'owner',
+      'finance',
     ]);
   });
 

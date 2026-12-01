@@ -5,7 +5,7 @@
  * matches Discord notification auth (x-admin-key or x-cron-secret).
  */
 
-import { parsePagination } from '../../lib/adminRequestValidation.js';
+import { parseIsoDate, parsePagination, parseUuid } from '../../lib/adminRequestValidation.js';
 import { mapDatabaseError, sendDatabaseError } from '../../lib/exposeSupabaseError.js';
 import { registerBillingEnrollmentBoardRoutes } from './billing-enrollment-board.js';
 import { registerBillingObligationRoutes } from './billing-obligations.js';
@@ -332,6 +332,122 @@ export function registerAdminBillingRoutes(router, { supabase }) {
         participant_id: result.participant_id ?? participant_id,
         plan_definition_id: result.plan_definition_id ?? planDefinitionId,
         initial_charge_id: result.initial_charge_id ?? null,
+        automatic_billing_starts_at: result.automatic_billing_starts_at ?? null,
+      });
+    } catch (e) {
+      console.error(e);
+      return res.status(500).json({ ok: false, error: 'server_error' });
+    }
+  });
+
+  router.post('/billing/subscription-plan-change', async (req, res) => {
+    try {
+      if (!supabase) return res.status(500).json({ ok: false, error: 'supabase_not_configured' });
+      const {
+        subscription_id,
+        person_id,
+        participant_id,
+        plan_id,
+        plan_definition_id,
+        new_plan_definition_id,
+        effective_date,
+        notes,
+        created_by,
+      } = req.body || {};
+
+      const hasSubscription = subscription_id != null && subscription_id !== '';
+      const hasPerson = (person_id != null && person_id !== '') || (participant_id != null && participant_id !== '');
+      if (!hasSubscription && !hasPerson) {
+        return res.status(400).json({ ok: false, error: 'subscription_or_person_id_required' });
+      }
+      if (hasSubscription && hasPerson) {
+        return res.status(400).json({ ok: false, error: 'subscription_xor_person_id' });
+      }
+
+      let subscriptionId = null;
+      if (hasSubscription) {
+        subscriptionId = parseUuid(subscription_id);
+        if (!subscriptionId) {
+          return res.status(400).json({ ok: false, error: 'invalid_subscription_id' });
+        }
+      }
+
+      let participantId = null;
+      if (hasPerson) {
+        if (person_id != null && person_id !== '' && participant_id != null && participant_id !== '') {
+          const personId = parseUuid(person_id);
+          const participantAlias = parseUuid(participant_id);
+          if (!personId || !participantAlias || personId !== participantAlias) {
+            return res.status(400).json({ ok: false, error: 'invalid_person_id' });
+          }
+          participantId = personId;
+        } else {
+          const personRaw = person_id != null && person_id !== '' ? person_id : participant_id;
+          participantId = parseUuid(personRaw);
+          if (!participantId) {
+            return res.status(400).json({ ok: false, error: 'invalid_person_id' });
+          }
+        }
+      }
+
+      const planRaw =
+        (typeof plan_id === 'string' && plan_id.trim() && plan_id) ||
+        (typeof plan_definition_id === 'string' && plan_definition_id.trim() && plan_definition_id) ||
+        (typeof new_plan_definition_id === 'string' && new_plan_definition_id.trim() && new_plan_definition_id) ||
+        '';
+      if (!planRaw) {
+        return res.status(400).json({ ok: false, error: 'plan_id_required' });
+      }
+      const planDefinitionId = parseUuid(planRaw);
+      if (!planDefinitionId) {
+        return res.status(400).json({ ok: false, error: 'invalid_plan_id' });
+      }
+
+      let effectiveDate = null;
+      if (effective_date != null && effective_date !== '') {
+        effectiveDate = parseIsoDate(effective_date);
+        if (!effectiveDate) {
+          return res.status(400).json({ ok: false, error: 'invalid_effective_date' });
+        }
+      }
+      if (notes != null && typeof notes !== 'string') {
+        return res.status(400).json({ ok: false, error: 'invalid_notes' });
+      }
+      if (created_by != null && typeof created_by !== 'string') {
+        return res.status(400).json({ ok: false, error: 'invalid_created_by' });
+      }
+
+      const createdBy =
+        typeof created_by === 'string' && created_by.trim()
+          ? created_by.trim()
+          : typeof req.staff?.actorLabel === 'string' && req.staff.actorLabel.trim()
+            ? req.staff.actorLabel.trim()
+            : 'admin_api';
+
+      const billingService = new BillingService(supabase);
+      let result;
+      try {
+        result = await billingService.changeSubscriptionPlanNoCharge({
+          subscriptionId,
+          participantId,
+          planDefinitionId,
+          effectiveDate,
+          notes: typeof notes === 'string' ? notes : null,
+          createdBy,
+        });
+      } catch (error) {
+        return sendDatabaseError(res, error, { context: 'change_subscription_plan_no_charge' });
+      }
+
+      return res.json({
+        ok: true,
+        old_subscription_id: result.old_subscription_id ?? null,
+        new_subscription_id: result.new_subscription_id ?? null,
+        account_id: result.account_id ?? null,
+        participant_id: result.participant_id ?? participantId,
+        plan_definition_id: result.plan_definition_id ?? planDefinitionId,
+        effective_date: result.effective_date ?? effectiveDate,
+        initial_charge_id: null,
         automatic_billing_starts_at: result.automatic_billing_starts_at ?? null,
       });
     } catch (e) {
