@@ -10,7 +10,7 @@ do $$ begin
             to_jsonb(s) - 'next_charge_date' - 'term_end' - 'billing_mode' - 'pending_plan_definition_id'
        from subscriptions s
      union all select 'charges',
-            to_jsonb(c) - 'billing_obligation_id' - 'source' - 'period_start'
+            to_jsonb(c) - 'billing_obligation_id' - 'source' - 'period_start' - 'participant_id' - 'voided_at' - 'void_reason'
        from charges c
      union all select 'payments',to_jsonb(p) from payments p
      union all select 'allocations',to_jsonb(a) from payment_allocations a)
