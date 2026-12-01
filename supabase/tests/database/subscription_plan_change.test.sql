@@ -68,27 +68,32 @@ select ok(
   'plan change response has no charge id'
 );
 select is(
+  (select (result->>'old_subscription_id')::uuid from changed),
+  (select (result->>'new_subscription_id')::uuid from changed),
+  'plan change keeps the original subscription id'
+);
+select is(
   (select count(*) from public.charges where account_id = pg_temp.uid(10)),
   (select count(*) from prior_charges),
   'plan change inserts no additional charge rows'
 );
 select is(
   (
-    select count(*)
-    from public.charges
-    where subscription_id = (select (result->>'new_subscription_id')::uuid from changed)
+    select plan_definition_id
+    from public.subscriptions
+    where id = (select (result->>'old_subscription_id')::uuid from changed)
   ),
-  0::bigint,
-  'successor subscription has no charge rows'
+  (select id from public.plan_definitions where name = 'Basic Group Plan'),
+  'current paid period stays on the old plan'
 );
 select is(
   (
-    select plan_definition_id
+    select pending_plan_definition_id
     from public.subscriptions
     where id = (select (result->>'new_subscription_id')::uuid from changed)
   ),
   (select id from public.plan_definitions where name = 'Core Group Plan'),
-  'successor is on the requested plan'
+  'new plan is pending until the next billing date'
 );
 select is(
   (
@@ -97,16 +102,7 @@ select is(
     where id = (select (result->>'new_subscription_id')::uuid from changed)
   ),
   pg_temp.uid(10),
-  'successor stays on the same account'
-);
-select is(
-  (
-    select ends_at
-    from public.subscriptions
-    where id = (select (result->>'old_subscription_id')::uuid from changed)
-  ),
-  current_date - 1,
-  'predecessor ends the day before the effective date'
+  'subscription stays on the same account'
 );
 select is(
   (
@@ -115,7 +111,17 @@ select is(
     where id = (select (result->>'old_subscription_id')::uuid from changed)
   ),
   'active',
-  'predecessor that started earlier stays active with a closed end date'
+  'subscription remains active; the paid period is not closed early'
+);
+select is(
+  (select (result->>'takes_effect_on')::date from changed),
+  (select next_charge_date from public.subscriptions where participant_id = pg_temp.uid(1)),
+  'takes_effect_on is the next billing date'
+);
+select is(
+  (select count(*) from public.subscriptions where participant_id = pg_temp.uid(1)),
+  1::bigint,
+  'plan change does not insert a successor subscription'
 );
 
 select throws_ok(
@@ -154,7 +160,7 @@ select throws_ok(
   'person without current access is rejected'
 );
 
--- Same-day start: cancel the predecessor so the successor can start today.
+-- Same-day start, no initial charge: still one active row, pending plan, no charges.
 select public.create_subscription(
   pg_temp.uid(3),
   (select id from public.plan_definitions where name = 'Basic Group Plan'),
@@ -180,8 +186,17 @@ select is(
     from public.subscriptions
     where id = (select (result->>'old_subscription_id')::uuid from same_day)
   ),
-  'cancelled',
-  'same-day predecessor is cancelled so inclusive dates do not overlap'
+  'active',
+  'same-day plan change does not cancel the current subscription'
+);
+select is(
+  (
+    select pending_plan_definition_id
+    from public.subscriptions
+    where id = (select (result->>'new_subscription_id')::uuid from same_day)
+  ),
+  (select id from public.plan_definitions where name = 'Unlimited Group Plan'),
+  'same-day change still waits for the next billing date'
 );
 select is(
   (
