@@ -226,7 +226,7 @@ Preferred operator path is the **admin API** ([admin-api.md](./admin-api.md)): s
 
 ### 5.2 Monthly charge generation
 
-Plan-based recurrence (in-repo, **not applied to production**; migrations `20261201180000` / `20261201181000`):
+Plan-based recurrence (in-repo, **not applied to production**; migrations `20261201234420` / `20261201234424`):
 
 - **Dry-run:** `POST /api/admin/billing/generate-subscription-charges` with `{ "dry_run": true }` (owner/finance `x-admin-key`).
 - **Apply:** same route with `{ "dry_run": false }` or an empty body.

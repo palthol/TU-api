@@ -16,7 +16,7 @@ const SUBSCRIPTION_ID = 'ffffffff-ffff-4fff-8fff-ffffffffffff';
 
 const MIGRATION = join(
   dirname(fileURLToPath(import.meta.url)),
-  '../../../../../supabase/migrations/20261201180000_subscription_recurring_billing.sql',
+  '../../../../../supabase/migrations/20261201234420_subscription_recurring_billing.sql',
 );
 
 function staffFor(role) {
