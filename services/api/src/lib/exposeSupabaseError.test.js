@@ -135,6 +135,11 @@ describe('mapDatabaseError', () => {
     ['not_booked', 409],
     ['capacity_not_configured', 400],
     ['overlapping_active_subscription', 409],
+    ['same_plan', 400],
+    ['inactive_plan', 400],
+    ['no_active_subscription', 404],
+    ['plan_not_found', 404],
+    ['subscription_not_found', 404],
     ['duplicate_name', 409],
     ['account_not_found', 404],
   ])('pre-registers %s with status %s', (key, status) => {

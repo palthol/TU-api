@@ -29,7 +29,7 @@ key.
 | Topic | Rule |
 |--------|------|
 | **Auth** | Header `x-admin-key`: shared `ADMIN_API_KEY` (owner compatibility) or a personal staff key; **or** a valid `__Host-tu_admin_session` cookie for `ADMIN_EMAIL`. Missing/wrong → `401 { ok: false, error: "unauthorized" }`. Role denied → `403 { ok: false, error: "forbidden" }`. Cookie-auth mutations without an allowlisted `Origin` → `403 csrf_failed`. Authenticated actor is `req.staff`; mutating admin requests append `staff_audit_events`. Public `POST /api/webhooks/stripe` is **not** admin-authenticated; it verifies Stripe-Signature against `STRIPE_WEBHOOK_SECRET` (API-ADR-006). |
-| **Supabase** | Server uses **service role**; internal billing/affiliate RPCs (`record_payment`, `record_payment_refund`, `merge_participants`, `create_subscription`, `create_placeholder_participant`, `upgrade_subscription_prorated`, `upgrade_per_class_to_monthly`, `create_pay_per_class_charge`, `generate_monthly_charges`, `create_affiliation`, `record_payment_affiliate_credits`, `get_referrer_credit_balance`, `apply_credits_to_account`, `can_attend_group_session`) are **service_role execute only** (migrations `0007` through `0009`, `0020`, `20260916174649`, `20261124120000`). Scheduling booking RPCs (`book_session`, `cancel_booking`, `check_in_booking`, `mark_booking_no_show`) are the same (`20261113190000`, in-repo until applied). |
+| **Supabase** | Server uses **service role**; internal billing/affiliate RPCs (`record_payment`, `record_payment_refund`, `merge_participants`, `create_subscription`, `create_placeholder_participant`, `change_subscription_plan_no_charge`, `upgrade_subscription_prorated`, `upgrade_per_class_to_monthly`, `create_pay_per_class_charge`, `generate_monthly_charges`, `create_affiliation`, `record_payment_affiliate_credits`, `get_referrer_credit_balance`, `apply_credits_to_account`, `can_attend_group_session`) are **service_role execute only** (migrations `0007` through `0009`, `0020`, `20260916174649`, `20261124120000`, `20261201103000`). RPC `change_subscription_plan_no_charge` is **in-repo only** until explicitly applied. Scheduling booking RPCs (`book_session`, `cancel_booking`, `check_in_booking`, `mark_booking_no_show`) are the same (`20261113190000`, in-repo until applied). |
 | **Cron / scheduler calls** | Discord notification routes and `POST /api/admin/billing/generate-monthly-charges` also accept header `x-cron-secret` when **`CRON_SECRET`** is set on the API (in addition to `x-admin-key`). Scheduler calls authenticate as actor `cron`. Discord retains its Render Cron runbook; monthly billing uses the Cloudflare Worker source in `workers/billing-cron/`, not yet deployed/configured. |
 | **Idempotency** | `POST .../record-payment` and `POST .../payment-refunds` accept optional `idempotency_key` (unique when set); replays return the same `payment_id` + `receipt_id` or `refund_id`. Public `POST /api/waivers/submit` accepts optional `idempotency_key` (unique when set) and otherwise derives a stable intent key; replays return the original success envelope. Stripe webhooks use Stripe event ids plus `stripe:pi_<payment_intent_id>` / `stripe:re_<refund_id>` as `record_payment` / `record_payment_refund` keys. |
 | **Backdated charges** | When inserting charges manually (SQL or future endpoint), set `coverage_start`, `coverage_end`, and `due_at` to the real period; add a `notes` reason (e.g. entered after class) |
@@ -57,7 +57,7 @@ Database failures are mapped by Postgres / PostgREST code before any raw text is
 | `turnstile_failed` | `400` | `TURNSTILE_SECRET_KEY` is set and the Turnstile token is missing or siteverify failed |
 | `payload_too_large` | `413` | Public POST JSON body exceeded the route limit |
 
-Existing route-specific keys are unchanged. Common ones include `unauthorized`, `forbidden`, `csrf_failed`, `supabase_not_configured`, `server_error`, `charge_not_found`, `charge_account_mismatch`, `charge_is_void`, `allocation_exceeds_net_due`, `idempotency_key_conflict`, `template_not_found`, `class_not_found`, `session_not_found`, `content_not_found`, `booking_not_found`, `participant_not_found`, `already_booked`, `not_booked`, `booking_closed`, `capacity_not_configured`, `receipt_not_found`, `payment_not_found`, `email_taken`, `last_owner`, `overlapping_active_subscription`, `duplicate_name`, `account_not_found`, `invalid_notes`, `invalid_session_label`, `invalid_cancel`, `query_min_length_2`, and `query_too_long`.
+Existing route-specific keys are unchanged. Common ones include `unauthorized`, `forbidden`, `csrf_failed`, `supabase_not_configured`, `server_error`, `charge_not_found`, `charge_account_mismatch`, `charge_is_void`, `allocation_exceeds_net_due`, `idempotency_key_conflict`, `template_not_found`, `class_not_found`, `session_not_found`, `content_not_found`, `booking_not_found`, `participant_not_found`, `already_booked`, `not_booked`, `booking_closed`, `capacity_not_configured`, `receipt_not_found`, `payment_not_found`, `email_taken`, `last_owner`, `overlapping_active_subscription`, `duplicate_name`, `account_not_found`, `same_plan`, `inactive_plan`, `no_active_subscription`, `plan_not_found`, `subscription_not_found`, `invalid_notes`, `invalid_session_label`, `invalid_cancel`, `query_min_length_2`, and `query_too_long`.
 
 ---
 
@@ -71,7 +71,7 @@ Personal keys are issued by an `owner` via `POST /api/admin/staff` (plaintext re
 | --- | --- |
 | `owner` | All `/api/admin/*` routes, including staff directory and participant merge |
 | `finance` | `/billing/*` (payments, refunds, discounts, subscriptions, expenses). Not scheduling writes, staff, merge, or Discord notification POSTs |
-| `front_desk` | `/scheduling/*` (including `/scheduling-v2/*`), `/waivers*`, `POST /participants/placeholders`, `POST /billing/subscriptions` (enrollment), `POST /billing/record-payment`, `POST /billing/external-counterparty-accounts`. Not refunds, write-offs, discounts, expenses, staff, or merge |
+| `front_desk` | `/scheduling/*` (including `/scheduling-v2/*`), `/waivers*`, `POST /participants/placeholders`, `POST /billing/subscriptions` (enrollment), `POST /billing/subscription-plan-change` (no-charge plan change), `POST /billing/record-payment`, `POST /billing/external-counterparty-accounts`. Not refunds, write-offs, discounts, expenses, prorated `subscription-upgrade`, staff, or merge |
 
 Unknown mutation paths default to `owner` only. Privileged-write identity is `req.staff.actorLabel` plus a `staff_audit_events` row. Body `created_by` / `recorded_by` remain optional client strings until each route adopts `req.staff`.
 
@@ -709,9 +709,59 @@ These routes return `400` with `invalid_*` validation keys,
 
 ---
 
+### `POST /api/admin/billing/subscription-plan-change`
+
+Staff **no-charge** plan change for a person who already has a current active subscription. Ends that subscription on the day before `effective_date` (America/New_York today when omitted) and inserts a new **active** subscription on the requested plan for the **same** `participant_id` / `account_id`. Creates **no** `charges` row and **no** proration.
+
+This is not `POST /billing/subscription-upgrade` (owner/finance, charged prorated delta, in-place plan id). It is also not obligation entitlement enrollment. Enrollment still uses `POST /billing/subscriptions` (`409 overlapping_active_subscription` when already active).
+
+**Auth:** `requireAdmin`. Mutations: **owner**, **finance**, and **front_desk** (same as create).
+
+Calls RPC `change_subscription_plan_no_charge` (migration `20261201103000`, **in-repo only** — do not `db push` without operator approval). Does not call `BillingService.resolveInitialChargePreference`; a charge is never allowed on this path. Same-day predecessors (`starts_at` = effective date) are `cancelled` so inclusive date ranges do not overlap; earlier-start predecessors stay `active` with `ends_at` = effective date − 1.
+
+**Body (JSON):**
+
+```json
+{
+  "subscription_id": "uuid xor person_id/participant_id",
+  "person_id": "uuid alias of participant_id",
+  "participant_id": "uuid alias of person_id",
+  "plan_id": "uuid of the new plan",
+  "plan_definition_id": "uuid alias of plan_id",
+  "new_plan_definition_id": "uuid alias of plan_id",
+  "effective_date": "YYYY-MM-DD optional; defaults to America/New_York today in the RPC",
+  "notes": "optional text",
+  "created_by": "optional; defaults to req.staff.actorLabel or admin_api"
+}
+```
+
+Provide **exactly one** of `subscription_id` or `person_id`/`participant_id`. HTTP **200**.
+
+**Response:**
+
+```json
+{
+  "ok": true,
+  "old_subscription_id": "uuid",
+  "new_subscription_id": "uuid",
+  "account_id": "uuid",
+  "participant_id": "uuid",
+  "plan_definition_id": "uuid",
+  "effective_date": "YYYY-MM-DD",
+  "initial_charge_id": null,
+  "automatic_billing_starts_at": "YYYY-MM-DD | null"
+}
+```
+
+`initial_charge_id` is always `null`. Paid monthly successors may still persist `automatic_billing_starts_at` at the next period (legacy generator compatibility); this RPC never inserts a charge.
+
+**Errors:** `400` — `subscription_or_person_id_required`, `subscription_xor_person_id`, `plan_id_required`, `invalid_subscription_id`, `invalid_person_id`, `invalid_plan_id`, `invalid_effective_date`, `invalid_notes`, `invalid_created_by`, `same_plan`, `inactive_plan`; `404` — `no_active_subscription`, `plan_not_found`, `subscription_not_found`, `participant_not_found`; `409` `overlapping_active_subscription`; `401` `unauthorized`; `403` `forbidden`. Missing RPC (migration not applied) is `500` `internal_error`.
+
+---
+
 ### `POST /api/admin/billing/subscription-upgrade`
 
-Calls RPC `upgrade_subscription_prorated`: **upgrade only** (new plan `price_cents` > old). Inserts a **prorated delta** `charges` row for the rest of the current period (from `effective_date` or today through period end) and sets `subscriptions.plan_definition_id`.
+Calls RPC `upgrade_subscription_prorated`: **upgrade only** (new plan `price_cents` > old). Inserts a **prorated delta** `charges` row for the rest of the current period (from `effective_date` or today through period end) and sets `subscriptions.plan_definition_id`. **Auth:** owner and finance only (`front_desk` is `403 forbidden`).
 
 **Body (JSON):**
 

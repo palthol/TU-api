@@ -88,6 +88,7 @@ Legend: **OK** = exists & matches.
 | `POST /billing/charge-adjustments` | `charge_adjustments` | OK — `adjustment_type='write_off'`, `amount_cents>0` match checks |
 | `POST /billing/payment-refunds` | RPC `record_payment_refund(p_payment_id,p_amount_cents,p_reason,p_created_by,p_idempotency_key)` | OK — signature matches exactly |
 | `POST /billing/subscriptions` | RPC `create_subscription(...)` | OK — signature matches exactly (0020); `plan_id`/`start_date` aliases; `409 overlapping_active_subscription` |
+| `POST /billing/subscription-plan-change` | RPC `change_subscription_plan_no_charge(...)` | In-repo only (`20261201103000`); not production-applied |
 | `GET /billing/enrollment-board` | `participants`, `account_members`, `subscriptions`, `waivers` | OK in-repo after `20261124120000` |
 | `POST /billing/subscription-upgrade` | RPC `upgrade_subscription_prorated(...)` | OK |
 | `POST /billing/per-class/charge-from-attendance` | RPC `create_pay_per_class_charge(p_attendance_id,p_due_at,p_notes,p_created_by)` | OK |
