@@ -9,17 +9,21 @@ const SHARED_KEY = 'plan-change-shared-admin-key';
 const PERSONAL_KEY = 'plan-change-personal-key';
 const PERSON_ID = '11111111-1111-4111-8111-111111111111';
 const SUBSCRIPTION_ID = '22222222-2222-4222-8222-222222222222';
-const NEW_SUBSCRIPTION_ID = '33333333-3333-4333-8333-333333333333';
 const ACCOUNT_ID = '44444444-4444-4444-8444-444444444444';
+const CURRENT_PLAN_ID = '55555555-5555-4555-8555-555555555555';
 const NEW_PLAN_ID = '66666666-6666-4666-8666-666666666666';
 
 const successResult = {
   old_subscription_id: SUBSCRIPTION_ID,
-  new_subscription_id: NEW_SUBSCRIPTION_ID,
+  new_subscription_id: SUBSCRIPTION_ID,
   account_id: ACCOUNT_ID,
   participant_id: PERSON_ID,
   plan_definition_id: NEW_PLAN_ID,
+  current_plan_definition_id: CURRENT_PLAN_ID,
+  pending_plan_definition_id: NEW_PLAN_ID,
   effective_date: '2026-12-01',
+  takes_effect_on: '2027-01-01',
+  next_charge_date: '2027-01-01',
   initial_charge_id: null,
   automatic_billing_starts_at: '2027-01-01',
 };
@@ -208,11 +212,15 @@ describe('POST /api/admin/billing/subscription-plan-change', () => {
     expect(res.body).toEqual({
       ok: true,
       old_subscription_id: SUBSCRIPTION_ID,
-      new_subscription_id: NEW_SUBSCRIPTION_ID,
+      new_subscription_id: SUBSCRIPTION_ID,
       account_id: ACCOUNT_ID,
       participant_id: PERSON_ID,
       plan_definition_id: NEW_PLAN_ID,
+      current_plan_definition_id: CURRENT_PLAN_ID,
+      pending_plan_definition_id: NEW_PLAN_ID,
       effective_date: '2026-12-01',
+      takes_effect_on: '2027-01-01',
+      next_charge_date: '2027-01-01',
       initial_charge_id: null,
       automatic_billing_starts_at: '2027-01-01',
     });

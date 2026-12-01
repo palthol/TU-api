@@ -4,7 +4,6 @@ import { BillingService } from './BillingService.js';
 const PLAN_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const SUBSCRIPTION_ID = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 const PERSON_ID = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
-const NEW_SUBSCRIPTION_ID = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
 const ACCOUNT_ID = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
 const NEW_PLAN_ID = 'ffffffff-ffff-4fff-8fff-ffffffffffff';
 
@@ -44,11 +43,15 @@ describe('BillingService.changeSubscriptionPlanNoCharge', () => {
     const rpc = vi.fn(async () => ({
       data: {
         old_subscription_id: SUBSCRIPTION_ID,
-        new_subscription_id: NEW_SUBSCRIPTION_ID,
+        new_subscription_id: SUBSCRIPTION_ID,
         account_id: ACCOUNT_ID,
         participant_id: PERSON_ID,
         plan_definition_id: NEW_PLAN_ID,
+        current_plan_definition_id: PLAN_ID,
+        pending_plan_definition_id: NEW_PLAN_ID,
         effective_date: '2026-12-01',
+        takes_effect_on: '2027-01-01',
+        next_charge_date: '2027-01-01',
         initial_charge_id: null,
         automatic_billing_starts_at: '2027-01-01',
       },
@@ -74,12 +77,25 @@ describe('BillingService.changeSubscriptionPlanNoCharge', () => {
     });
     expect(from).not.toHaveBeenCalled();
     expect(result.initial_charge_id).toBeNull();
-    expect(result.new_subscription_id).toBe(NEW_SUBSCRIPTION_ID);
+    expect(result.new_subscription_id).toBe(SUBSCRIPTION_ID);
+    expect(result.takes_effect_on).toBe('2027-01-01');
+  });
+
+  it('passes dry_run through to generate_subscription_charges', async () => {
+    const rpc = vi.fn(async () => ({
+      data: [{ charge_id: null, amount_cents: 10000, dry_run: true }],
+      error: null,
+    }));
+    const service = new BillingService({ from: vi.fn(), rpc });
+    const rows = await service.generateSubscriptionCharges({ dryRun: true });
+    expect(rpc).toHaveBeenCalledWith('generate_subscription_charges', { p_dry_run: true });
+    expect(rows).toHaveLength(1);
+    expect(rows[0].dry_run).toBe(true);
   });
 
   it('does not call generate_monthly_charges or upgrade_subscription_prorated', async () => {
     const rpc = vi.fn(async () => ({
-      data: { initial_charge_id: null, new_subscription_id: NEW_SUBSCRIPTION_ID },
+      data: { initial_charge_id: null, new_subscription_id: SUBSCRIPTION_ID },
       error: null,
     }));
     const service = new BillingService({ from: vi.fn(), rpc });

@@ -65,6 +65,20 @@ function recordPaymentResult(data) {
 }
 
 /**
+ * Body or query `dry_run`. Omitted → false (apply). Invalid → { ok:false }.
+ * @param {unknown} bodyValue
+ * @param {unknown} queryValue
+ * @returns {{ ok: true, value: boolean } | { ok: false, error: 'invalid_dry_run' }}
+ */
+function parseDryRunFlag(bodyValue, queryValue) {
+  const raw = bodyValue !== undefined && bodyValue !== null && bodyValue !== '' ? bodyValue : queryValue;
+  if (raw === undefined || raw === null || raw === '') return { ok: true, value: false };
+  if (raw === true || raw === 'true' || raw === '1' || raw === 1) return { ok: true, value: true };
+  if (raw === false || raw === 'false' || raw === '0' || raw === 0) return { ok: true, value: false };
+  return { ok: false, error: 'invalid_dry_run' };
+}
+
+/**
  * Remaining allocatable cents on a charge (net due minus existing allocations).
  */
 async function getChargeAllocatableCents(supabase, chargeId) {
@@ -335,6 +349,7 @@ export function registerAdminBillingRoutes(router, { supabase }) {
         plan_definition_id: result.plan_definition_id ?? planDefinitionId,
         initial_charge_id: result.initial_charge_id ?? null,
         automatic_billing_starts_at: result.automatic_billing_starts_at ?? null,
+        next_charge_date: result.next_charge_date ?? null,
       });
     } catch (e) {
       console.error(e);
@@ -444,13 +459,55 @@ export function registerAdminBillingRoutes(router, { supabase }) {
       return res.json({
         ok: true,
         old_subscription_id: result.old_subscription_id ?? null,
-        new_subscription_id: result.new_subscription_id ?? null,
+        new_subscription_id: result.new_subscription_id ?? result.old_subscription_id ?? null,
         account_id: result.account_id ?? null,
         participant_id: result.participant_id ?? participantId,
         plan_definition_id: result.plan_definition_id ?? planDefinitionId,
+        current_plan_definition_id: result.current_plan_definition_id ?? null,
+        pending_plan_definition_id: result.pending_plan_definition_id ?? null,
         effective_date: result.effective_date ?? effectiveDate,
+        takes_effect_on: result.takes_effect_on ?? result.next_charge_date ?? null,
+        next_charge_date: result.next_charge_date ?? null,
         initial_charge_id: null,
         automatic_billing_starts_at: result.automatic_billing_starts_at ?? null,
+      });
+    } catch (e) {
+      console.error(e);
+      return res.status(500).json({ ok: false, error: 'server_error' });
+    }
+  });
+
+  router.post('/billing/generate-subscription-charges', async (req, res) => {
+    const ranAt = new Date().toISOString();
+    try {
+      if (!supabase) return res.status(500).json({ ok: false, error: 'supabase_not_configured' });
+      const parsed = parseDryRunFlag(req.body?.dry_run, req.query?.dry_run);
+      if (!parsed.ok) return res.status(400).json({ ok: false, error: parsed.error });
+      const dryRun = parsed.value;
+
+      const billingService = new BillingService(supabase);
+      let charges;
+      try {
+        charges = await billingService.generateSubscriptionCharges({ dryRun });
+      } catch (error) {
+        return sendDatabaseError(res, error, { context: 'billing.generate_subscription_charges' });
+      }
+
+      const chargeIds = charges.map((row) => row?.charge_id).filter(Boolean);
+      console.info('billing.generate_subscription_charges.succeeded', {
+        ran_at: ranAt,
+        dry_run: dryRun,
+        created: dryRun ? 0 : charges.length,
+        would_create: dryRun ? charges.length : undefined,
+      });
+      return res.json({
+        ok: true,
+        ran_at: ranAt,
+        dry_run: dryRun,
+        created: dryRun ? 0 : charges.length,
+        would_create: dryRun ? charges.length : 0,
+        charge_ids: chargeIds,
+        charges,
       });
     } catch (e) {
       console.error(e);
