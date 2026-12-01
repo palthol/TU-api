@@ -29,7 +29,7 @@ key.
 | Topic | Rule |
 |--------|------|
 | **Auth** | Header `x-admin-key`: shared `ADMIN_API_KEY` (owner compatibility) or a personal staff key; **or** a valid `__Host-tu_admin_session` cookie for `ADMIN_EMAIL`. Missing/wrong → `401 { ok: false, error: "unauthorized" }`. Role denied → `403 { ok: false, error: "forbidden" }`. Cookie-auth mutations without an allowlisted `Origin` → `403 csrf_failed`. Authenticated actor is `req.staff`; mutating admin requests append `staff_audit_events`. Public `POST /api/webhooks/stripe` is **not** admin-authenticated; it verifies Stripe-Signature against `STRIPE_WEBHOOK_SECRET` (API-ADR-006). |
-| **Supabase** | Server uses **service role**; internal billing/affiliate RPCs (`record_payment`, `record_payment_refund`, `merge_participants`, `create_subscription`, `create_placeholder_participant`, `change_subscription_plan_no_charge`, `upgrade_subscription_prorated`, `upgrade_per_class_to_monthly`, `create_pay_per_class_charge`, `generate_monthly_charges`, `create_affiliation`, `record_payment_affiliate_credits`, `get_referrer_credit_balance`, `apply_credits_to_account`, `can_attend_group_session`) are **service_role execute only** (migrations `0007` through `0009`, `0020`, `20260916174649`, `20261124120000`, `20261201103000`). RPC `change_subscription_plan_no_charge` is **in-repo only** until explicitly applied. Scheduling booking RPCs (`book_session`, `cancel_booking`, `check_in_booking`, `mark_booking_no_show`) are the same (`20261113190000`, in-repo until applied). |
+| **Supabase** | Server uses **service role**; internal billing/affiliate RPCs (`record_payment`, `record_ledger_payment`, `create_invoice_from_open_charges`, `record_payment_refund`, `merge_participants`, `create_subscription`, `create_placeholder_participant`, `change_subscription_plan_no_charge`, `upgrade_subscription_prorated`, `upgrade_per_class_to_monthly`, `create_pay_per_class_charge`, `generate_monthly_charges`, `create_affiliation`, `record_payment_affiliate_credits`, `get_referrer_credit_balance`, `apply_credits_to_account`, `can_attend_group_session`) are **service_role execute only** (migrations `0007` through `0009`, `0020`, `20260916174649`, `20261124120000`, `20261201103000`, `20261201120000`). RPCs `change_subscription_plan_no_charge`, `record_ledger_payment`, and `create_invoice_from_open_charges` are **in-repo only** until explicitly applied. Scheduling booking RPCs (`book_session`, `cancel_booking`, `check_in_booking`, `mark_booking_no_show`) are the same (`20261113190000`, in-repo until applied). |
 | **Cron / scheduler calls** | Discord notification routes and `POST /api/admin/billing/generate-monthly-charges` also accept header `x-cron-secret` when **`CRON_SECRET`** is set on the API (in addition to `x-admin-key`). Scheduler calls authenticate as actor `cron`. Discord retains its Render Cron runbook; monthly billing uses the Cloudflare Worker source in `workers/billing-cron/`, not yet deployed/configured. |
 | **Idempotency** | `POST .../record-payment` and `POST .../payment-refunds` accept optional `idempotency_key` (unique when set); replays return the same `payment_id` + `receipt_id` or `refund_id`. Public `POST /api/waivers/submit` accepts optional `idempotency_key` (unique when set) and otherwise derives a stable intent key; replays return the original success envelope. Stripe webhooks use Stripe event ids plus `stripe:pi_<payment_intent_id>` / `stripe:re_<refund_id>` as `record_payment` / `record_payment_refund` keys. |
 | **Backdated charges** | When inserting charges manually (SQL or future endpoint), set `coverage_start`, `coverage_end`, and `due_at` to the real period; add a `notes` reason (e.g. entered after class) |
@@ -57,7 +57,7 @@ Database failures are mapped by Postgres / PostgREST code before any raw text is
 | `turnstile_failed` | `400` | `TURNSTILE_SECRET_KEY` is set and the Turnstile token is missing or siteverify failed |
 | `payload_too_large` | `413` | Public POST JSON body exceeded the route limit |
 
-Existing route-specific keys are unchanged. Common ones include `unauthorized`, `forbidden`, `csrf_failed`, `supabase_not_configured`, `server_error`, `charge_not_found`, `charge_account_mismatch`, `charge_is_void`, `allocation_exceeds_net_due`, `idempotency_key_conflict`, `template_not_found`, `class_not_found`, `session_not_found`, `content_not_found`, `booking_not_found`, `participant_not_found`, `already_booked`, `not_booked`, `booking_closed`, `capacity_not_configured`, `receipt_not_found`, `payment_not_found`, `email_taken`, `last_owner`, `overlapping_active_subscription`, `duplicate_name`, `account_not_found`, `same_plan`, `inactive_plan`, `no_active_subscription`, `plan_not_found`, `subscription_not_found`, `invalid_notes`, `invalid_session_label`, `invalid_cancel`, `query_min_length_2`, and `query_too_long`.
+Existing route-specific keys are unchanged. Common ones include `unauthorized`, `forbidden`, `csrf_failed`, `supabase_not_configured`, `server_error`, `charge_not_found`, `charge_account_mismatch`, `charge_is_void`, `allocation_exceeds_net_due`, `idempotency_key_conflict`, `template_not_found`, `class_not_found`, `session_not_found`, `content_not_found`, `booking_not_found`, `participant_not_found`, `already_booked`, `not_booked`, `booking_closed`, `capacity_not_configured`, `receipt_not_found`, `payment_not_found`, `email_taken`, `last_owner`, `overlapping_active_subscription`, `duplicate_name`, `account_not_found`, `same_plan`, `inactive_plan`, `no_active_subscription`, `plan_not_found`, `subscription_not_found`, `invalid_notes`, `invalid_session_label`, `invalid_cancel`, `query_min_length_2`, `query_too_long`, `nothing_owed`, `overpayment_not_allowed`, `charge_already_void`, `charge_already_paid`, `charge_has_payments`, `nothing_to_invoice`, `invoice_not_found`, and `not_account_member`.
 
 ---
 
@@ -71,7 +71,7 @@ Personal keys are issued by an `owner` via `POST /api/admin/staff` (plaintext re
 | --- | --- |
 | `owner` | All `/api/admin/*` routes, including staff directory and participant merge |
 | `finance` | `/billing/*` (payments, refunds, discounts, subscriptions, expenses). Not scheduling writes, staff, merge, or Discord notification POSTs |
-| `front_desk` | `/scheduling/*` (including `/scheduling-v2/*`), `/waivers*`, `POST /participants/placeholders`, `POST /billing/subscriptions` (enrollment), `POST /billing/subscription-plan-change` (no-charge plan change), `POST /billing/record-payment`, `POST /billing/external-counterparty-accounts`. Not refunds, write-offs, discounts, expenses, prorated `subscription-upgrade`, staff, or merge |
+| `front_desk` | `/scheduling/*` (including `/scheduling-v2/*`), `/waivers*`, `POST /participants/placeholders`, `POST /billing/subscriptions` (enrollment), `POST /billing/subscription-plan-change` (no-charge plan change), `POST /billing/record-payment`, `POST /billing/ledger/payments`, `POST /billing/charges`, `POST /billing/charges/:id/void`, `POST /billing/invoices`, `POST /billing/external-counterparty-accounts`. Not refunds, write-offs, discounts, expenses, prorated `subscription-upgrade`, staff, or merge |
 
 Unknown mutation paths default to `owner` only. Privileged-write identity is `req.staff.actorLabel` plus a `staff_audit_events` row. Body `created_by` / `recorded_by` remain optional client strings until each route adopts `req.staff`.
 
@@ -867,6 +867,212 @@ Migration `20260916174649` is applied in production as of 2026-09-24, so product
 **Response:** `{ "ok": true, "payment_id": "uuid", "receipt_id": "uuid | null" }`
 
 **Validation (RPC):** charges must exist, belong to `account_id`, and not be `void`; each allocation must be a positive integer cent amount; allocation sum must equal `amount_cents`; each allocation must be ≤ remaining `view_charge_net` headroom.
+
+---
+
+## Billing ledger (Cash App-style)
+
+Person-centric owed / paid / invoice screen. Routes live in `services/api/src/routes/admin/billing-ledger.js`. **Auth:** owner, finance, and front_desk (GET is already open to every staff role). Schema is migration `20261201120000_billing_ledger_invoices.sql` — **not applied to production**. Deploy the API build that selects `charges.participant_id` / `invoices` only after that migration is applied. A parallel change is expected to add `charges.source`; this API sets `source: "manual"` on insert and retries without the column if it is missing.
+
+`person_id` and `participant_id` are aliases of the same UUID.
+
+### `POST /api/admin/billing/charges`
+
+Create a manual open charge (the **Owed** button). `charge_kind` is `manual`. Coverage start/end equal `due_at`.
+
+**Body:**
+
+```json
+{
+  "person_id": "uuid",
+  "participant_id": "uuid alias of person_id",
+  "account_id": "optional uuid (must be a membership)",
+  "amount_cents": 4500,
+  "description": "Drop-in class owed",
+  "due_at": "YYYY-MM-DD"
+}
+```
+
+`notes` is accepted as an alias of `description`.
+
+**Response:** `{ "ok": true, "charge": { "id", "account_id", "participant_id", "amount_cents", "currency", "due_at", "status": "open", "notes", "description", "charge_kind": "manual", "source", "outstanding_cents", ... } }`
+
+**Errors:** `400` `person_id_required`, `invalid_person_id`, `invalid_account_id`, `invalid_amount_cents`, `description_required`, `invalid_due_at`, `not_account_member`, `account_not_found`; `404` `participant_not_found`
+
+### `POST /api/admin/billing/charges/:chargeId/void`
+
+Soft-void an **open** charge. The row is not deleted. Charges with payment allocations cannot be voided (`charge_has_payments`); refund first.
+
+**Body:** `{ "reason": "required text" }` (`void_reason` is accepted as an alias)
+
+**Response:** `{ "ok": true, "charge": { "id", "status": "void", "void_reason", "voided_at", ... } }`
+
+**Errors:** `400` `invalid_charge_id`, `reason_required`; `404` `charge_not_found`; `409` `charge_already_void`, `charge_already_paid`, `charge_has_payments`
+
+### `GET /api/admin/billing/people`
+
+Lightweight searchable people list with each person's open balance.
+
+**Query:** `q` (optional, same min/max as participant search), `limit` / `offset` (shared pagination).
+
+**Response:**
+
+```json
+{
+  "ok": true,
+  "rows": [
+    {
+      "person_id": "uuid",
+      "participant_id": "uuid",
+      "full_name": "Alex Billtest",
+      "email": "alex.billtest@example.test",
+      "cell_phone": null,
+      "balance_owed_cents": 8000,
+      "account_id": "uuid | null"
+    }
+  ]
+}
+```
+
+**Errors:** `400` `query_min_length_2`, `query_too_long`, `invalid_pagination`; `503` `ledger_schema_unavailable` when `view_person_billing_balance` is missing
+
+### `GET /api/admin/billing/people/:personId/ledger`
+
+Per-person ledger: open charges (oldest due first), balance owed, invoices, payments, receipts, plus a combined `entries` array **newest first**.
+
+**Query:** optional `account_id`.
+
+**Response:**
+
+```json
+{
+  "ok": true,
+  "person": { "person_id": "uuid", "participant_id": "uuid", "full_name": "...", "email": null, "cell_phone": null },
+  "account": { "account_id": "uuid", "role": "member", "status": "active", "primary_contact_name": "...", "primary_contact_email": null, "primary_contact_phone": null },
+  "balance_owed_cents": 7000,
+  "open_charges": [{ "id": "uuid", "amount_cents": 3000, "outstanding_cents": 2000, "due_at": "YYYY-MM-DD", "status": "open" }],
+  "invoices": [{ "id": "uuid", "invoice_number": "INV-0001", "total_cents": 5000, "status": "issued" }],
+  "payments": [{ "id": "uuid", "amount_cents": 1000, "method": "cash", "allocations": [{ "charge_id": "uuid", "amount_cents": 1000 }] }],
+  "receipts": [{ "id": "uuid", "receipt_number": 7, "receipt_kind": "money_in", "amount_cents": 1000 }],
+  "entries": [{ "type": "payment | receipt | invoice | charge", "at": "ISO-8601", "id": "uuid" }]
+}
+```
+
+**Errors:** `400` `invalid_person_id`, `invalid_account_id`, `not_account_member`; `404` `participant_not_found`
+
+### `POST /api/admin/billing/ledger/payments`
+
+Record a payment by **amount + person + method** (`cash` | `card` | `other`). Applies to that person's **oldest open charges first** (`due_at`, then `created_at`, then `id`), splitting across charges as needed, in one `record_ledger_payment` transaction that **always** creates a `money_in` receipt. Blocked when nothing is owed or when `amount_cents` exceeds the open balance.
+
+**Body:**
+
+```json
+{
+  "person_id": "uuid",
+  "account_id": "optional uuid",
+  "amount_cents": 6000,
+  "method": "cash",
+  "issued_by": "optional (defaults to req.staff.actorLabel)",
+  "paid_at": "ISO-8601 optional",
+  "notes": "optional",
+  "idempotency_key": "optional-unique-string"
+}
+```
+
+**Response:**
+
+```json
+{
+  "ok": true,
+  "payment_id": "uuid",
+  "receipt_id": "uuid",
+  "account_id": "uuid",
+  "participant_id": "uuid",
+  "amount_cents": 6000,
+  "allocations": [{ "charge_id": "uuid", "amount_cents": 3000 }],
+  "balance_owed_cents": 2000
+}
+```
+
+**Errors:** `400` `person_id_required`, `invalid_person_id`, `invalid_account_id`, `invalid_amount_cents`, `invalid_payment_method`, `invalid_notes`, `invalid_idempotency_key`, `invalid_paid_at`, `not_account_member`, `issued_by_required`; `404` `participant_not_found`, `account_not_found`; `409` `nothing_owed` / `overpayment_not_allowed` (both include `balance_owed_cents`); `503` `ledger_rpc_unavailable`
+
+This does not replace `POST /billing/record-payment` (explicit allocations). Use that route when the operator picks charge lines; use this route for the Cash App-style amount box.
+
+### `POST /api/admin/billing/invoices`
+
+Create a formal numbered invoice from the person's **open, uninvoiced** charges (optional `charge_ids` subset). Numbers are `INV-0001`, `INV-0002`, … from a single-row counter updated in the same transaction (`private.next_invoice_number`) so concurrent issuers neither duplicate nor skip numbers on rollback.
+
+**Body:**
+
+```json
+{
+  "person_id": "uuid",
+  "account_id": "optional uuid",
+  "due_at": "YYYY-MM-DD optional (default: latest linked charge due_at)",
+  "issued_at": "YYYY-MM-DD optional (default: America/New_York today)",
+  "charge_ids": ["optional uuid subset"],
+  "created_by": "optional"
+}
+```
+
+**Response:**
+
+```json
+{
+  "ok": true,
+  "invoice_id": "uuid",
+  "invoice_number": "INV-0001",
+  "account_id": "uuid",
+  "participant_id": "uuid",
+  "issued_at": "YYYY-MM-DD",
+  "due_at": "YYYY-MM-DD",
+  "status": "issued",
+  "total_cents": 8000,
+  "currency": "USD",
+  "charge_ids": ["uuid"]
+}
+```
+
+**Errors:** `400` `person_id_required`, `invalid_person_id`, `invalid_account_id`, `invalid_due_at`, `invalid_issued_at`, `invalid_charge_ids`, `not_account_member`, `charge_not_found`; `404` `participant_not_found`, `account_not_found`; `409` `nothing_to_invoice`; `503` `invoice_rpc_unavailable`
+
+### `GET /api/admin/billing/invoices/:invoiceId`
+
+Everything needed to print one invoice: header, person, account, and line items (description from `charges.notes`, snapshot `amount_cents`, current outstanding).
+
+**Response:**
+
+```json
+{
+  "ok": true,
+  "invoice": {
+    "id": "uuid",
+    "invoice_number": "INV-0001",
+    "account_id": "uuid",
+    "participant_id": "uuid",
+    "issued_at": "YYYY-MM-DD",
+    "due_at": "YYYY-MM-DD",
+    "status": "issued",
+    "total_cents": 8000,
+    "currency": "USD",
+    "charge_ids": ["uuid"]
+  },
+  "person": { "person_id": "uuid", "full_name": "...", "email": null, "cell_phone": null },
+  "account": { "account_id": "uuid", "status": "active", "primary_contact_name": "...", "primary_contact_email": null, "primary_contact_phone": null },
+  "lines": [
+    {
+      "charge_id": "uuid",
+      "amount_cents": 3000,
+      "description": "Drop-in class owed",
+      "charge_kind": "manual",
+      "due_at": "YYYY-MM-DD",
+      "status": "open",
+      "outstanding_cents": 3000
+    }
+  ]
+}
+```
+
+**Errors:** `400` `invalid_invoice_id`; `404` `invoice_not_found`; `503` `invoice_schema_unavailable`
 
 ---
 

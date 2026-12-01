@@ -144,6 +144,9 @@ export function rolesAllowedForRequest(method, canonicalPath) {
   if (path.startsWith('/billing/external-counterparty')) return ['owner', 'finance', 'front_desk'];
   if (path.startsWith('/billing/subscriptions')) return ['owner', 'finance', 'front_desk'];
   if (path.startsWith('/billing/subscription-plan-change')) return ['owner', 'finance', 'front_desk'];
+  if (path.startsWith('/billing/charges')) return ['owner', 'finance', 'front_desk'];
+  if (path.startsWith('/billing/ledger')) return ['owner', 'finance', 'front_desk'];
+  if (path.startsWith('/billing/invoices')) return ['owner', 'finance', 'front_desk'];
   if (path.startsWith('/billing')) return ['owner', 'finance'];
   if (path.startsWith('/api/waivers')) return [...STAFF_ROLES];
   if (path.startsWith('/auth/')) return [...STAFF_ROLES];

@@ -46,6 +46,10 @@ describe('staffAuth helpers', () => {
   it('allows front_desk desk writes and record-payment, not refunds', () => {
     expect(roleAllowsRequest('front_desk', 'POST', '/scheduling/sessions')).toBe(true);
     expect(roleAllowsRequest('front_desk', 'POST', '/billing/record-payment')).toBe(true);
+    expect(roleAllowsRequest('front_desk', 'POST', '/billing/charges')).toBe(true);
+    expect(roleAllowsRequest('front_desk', 'POST', '/billing/charges/abc/void')).toBe(true);
+    expect(roleAllowsRequest('front_desk', 'POST', '/billing/ledger/payments')).toBe(true);
+    expect(roleAllowsRequest('front_desk', 'POST', '/billing/invoices')).toBe(true);
     expect(roleAllowsRequest('front_desk', 'POST', '/billing/payment-refunds')).toBe(false);
     expect(roleAllowsRequest('front_desk', 'POST', '/billing/generate-monthly-charges')).toBe(false);
     expect(roleAllowsRequest('front_desk', 'POST', '/participants/merge')).toBe(false);
@@ -63,6 +67,13 @@ describe('staffAuth helpers', () => {
     expect(roleAllowsRequest('finance', 'GET', '/billing/enrollment-board')).toBe(true);
     expect(rolesAllowedForRequest('GET', '/billing/plans')).toEqual(['owner', 'front_desk', 'finance']);
     expect(rolesAllowedForRequest('POST', '/billing/charge-adjustments')).toEqual(['owner', 'finance']);
+    expect(rolesAllowedForRequest('POST', '/billing/charges')).toEqual(['owner', 'finance', 'front_desk']);
+    expect(rolesAllowedForRequest('POST', '/billing/ledger/payments')).toEqual([
+      'owner',
+      'finance',
+      'front_desk',
+    ]);
+    expect(rolesAllowedForRequest('POST', '/billing/invoices')).toEqual(['owner', 'finance', 'front_desk']);
     expect(rolesAllowedForRequest('POST', '/participants/placeholders')).toEqual(['owner', 'front_desk']);
     expect(rolesAllowedForRequest('POST', '/billing/subscriptions')).toEqual([
       'owner',

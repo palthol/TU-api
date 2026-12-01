@@ -8,6 +8,7 @@
 import { parseIsoDate, parsePagination, parseUuid } from '../../lib/adminRequestValidation.js';
 import { mapDatabaseError, sendDatabaseError } from '../../lib/exposeSupabaseError.js';
 import { registerBillingEnrollmentBoardRoutes } from './billing-enrollment-board.js';
+import { registerBillingLedgerRoutes } from './billing-ledger.js';
 import { registerBillingObligationRoutes } from './billing-obligations.js';
 import { registerBillingPlanRoutes } from './billing-plans.js';
 
@@ -83,6 +84,7 @@ export function registerAdminBillingRoutes(router, { supabase }) {
   registerBillingPlanRoutes(router, { supabase });
   registerBillingEnrollmentBoardRoutes(router, { supabase });
   registerBillingObligationRoutes(router, { supabase });
+  registerBillingLedgerRoutes(router, { supabase });
 
   router.post('/billing/external-counterparty-accounts', async (req, res) => {
     try {
