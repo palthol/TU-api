@@ -135,7 +135,9 @@ All routes under `/api/admin` with `x-admin-key`. Full request/response shapes: 
 | Subscription enrollment | `POST /billing/subscriptions` | RPC `create_subscription` (**0020**); `plan_id`/`start_date` aliases; `409 overlapping_active_subscription`; `create_initial_charge: false` for no-charge enroll |
 | Placeholder create + optional enroll | `POST /participants/placeholders` | RPC `create_placeholder_participant` (`20261124120000`, in-repo) |
 | Enrollment board | `GET /billing/enrollment-board` | `participants`, `account_members`, `subscriptions`, `waivers` |
-| Subscription plan change (no charge) | `POST /billing/subscription-plan-change` | RPC `change_subscription_plan_no_charge` (`20261201103000`, in-repo); owner/finance/front_desk; never inserts charges |
+| Subscription plan change (no charge) | `POST /billing/subscription-plan-change` | RPC `change_subscription_plan_no_charge` (`20261201103000` + `20261201181000`, in-repo); new plan takes effect at `next_charge_date`; never inserts charges |
+| Subscription recurring charges | `POST /billing/generate-subscription-charges` | RPC `generate_subscription_charges` (`20261201180000`, in-repo); owner/finance; `dry_run` supported |
+| Billing ledger (manual charge / void / pay / invoice) | `POST /billing/charges`, `POST /billing/charges/:id/void`, `POST /billing/ledger/payments`, `POST /billing/invoices` | `20261201120000` (in-repo); inserts `charges.source='manual'` from `20261201180000`, with a missing-column retry |
 | Subscription upgrade (prorated) | `POST /billing/subscription-upgrade` | RPC `upgrade_subscription_prorated` |
 | Per-class charge from attendance | `POST /billing/per-class/charge-from-attendance` | RPC `create_pay_per_class_charge` |
 | Upgrade per-class → monthly | `POST /billing/per-class/upgrade-to-monthly` | RPC `upgrade_per_class_to_monthly` |

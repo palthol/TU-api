@@ -32,7 +32,7 @@ Create participant and waiver (and related rows); query `view_waiver_documents` 
   Atomic create of participant + account (new or existing) + membership, optionally `create_subscription` with `create_initial_charge := false`. Duplicate unmerged `full_name` raises `duplicate_name`. Do not apply `20261124120000` to production from this change.
 - **Billing**
   - Create accounts, plans, subscriptions; create charges and payments manually or via your app.
-  - **Monthly charge generation (repository):** `generate_monthly_charges()` now reads only explicitly active `billing_obligations` on active payer accounts. Each agreed amount is integer cents; participant links and catalog prices do not affect it. One charge per obligation + anchored period, including voids for retry suppression. Month-end clamps recover the original day next month. Due date is coverage start; late runs retain dates; fully missed periods are not backfilled. Legacy subscriptions are ignored even when their old automation field is set. The dated private helper supports isolated tests. No obligation data is seeded by the migration.
+  - **Monthly charge generation (repository):** `generate_subscription_charges(dry_run)` (migration `20261201180000`, **not applied to production**) bills active subscriptions from `next_charge_date` at the catalog plan price. Contract `term_end` / `billing_mode` (`monthly` or `upfront`) live on `subscriptions`. Unique `(subscription_id, period_start)` prevents double-charging a period. `charges.source` is `subscription` / `enrollment` / `manual` / `proration`. `generate_monthly_charges()` still reads only explicitly active `billing_obligations` (empty in production). Do not `db push` these migrations from an agent run.
   - **Deployment gate:** `20260930063526` is local only. Worker cron list is empty and the Worker remains undeployed. See [design and remaining gates](recurring-billing-obligations.md).
 
 - **Entitlements**
@@ -45,7 +45,7 @@ Create participant and waiver (and related rows); query `view_waiver_documents` 
 
 ### 1.3 What the DB does *not* do by itself
 
-- **Charge generation** — Only when you call `generate_monthly_charges()`. No Supabase Cron/`pg_cron` job is configured in the DB. A Cloudflare Worker is the selected external scheduler; source is in `workers/billing-cron/` but is not deployed/configured. Keep automatic billing disabled until the obligation migration, non-production integration validation, operator reporting review, and explicit deployment approval are complete.
+- **Charge generation** — Plan recurrence: call `generate_subscription_charges()` or `POST /api/admin/billing/generate-subscription-charges`. Migration `20261201180000` schedules `pg_cron` job `generate_subscription_charges_daily` only when the extension is installed; local stacks without `pg_cron` skip it. Obligation `generate_monthly_charges()` is separate. Do not apply these migrations to production from this change.
 - **Other recurring cadences** — Obligations are monthly/USD only. The existing per-class attendance RPC remains separate.
 - **Payment collection** — Obligation generation records debt; it does not debit a card. Existing Stripe webhooks and manual payment recording use the same ledger.
 - **Public waiver submission** — Waiver tables stay admin-only at the RLS layer. Participants submit through `POST /api/waivers/submit`, which uses the API’s **service role**. Do not add anonymous RLS write policies unless that is an explicit product change.
