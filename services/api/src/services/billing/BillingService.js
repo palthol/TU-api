@@ -9,6 +9,14 @@ export class BillingService {
     return Array.isArray(data) ? data : [];
   }
 
+  async generateSubscriptionCharges({ dryRun = false } = {}) {
+    const { data, error } = await this.supabase.rpc('generate_subscription_charges', {
+      p_dry_run: Boolean(dryRun),
+    });
+    if (error) throw error;
+    return Array.isArray(data) ? data : [];
+  }
+
   async resolveInitialChargePreference(planDefinitionId, requestedPreference) {
     if (typeof requestedPreference === 'boolean') return requestedPreference;
 
