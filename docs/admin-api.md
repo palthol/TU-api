@@ -57,7 +57,7 @@ Database failures are mapped by Postgres / PostgREST code before any raw text is
 | `turnstile_failed` | `400` | `TURNSTILE_SECRET_KEY` is set and the Turnstile token is missing or siteverify failed |
 | `payload_too_large` | `413` | Public POST JSON body exceeded the route limit |
 
-Existing route-specific keys are unchanged. Common ones include `unauthorized`, `forbidden`, `csrf_failed`, `supabase_not_configured`, `server_error`, `charge_not_found`, `charge_account_mismatch`, `charge_is_void`, `allocation_exceeds_net_due`, `idempotency_key_conflict`, `template_not_found`, `class_not_found`, `session_not_found`, `content_not_found`, `booking_not_found`, `participant_not_found`, `already_booked`, `not_booked`, `booking_closed`, `capacity_not_configured`, `receipt_not_found`, `payment_not_found`, `email_taken`, `last_owner`, `overlapping_active_subscription`, `duplicate_name`, `account_not_found`, `same_plan`, `inactive_plan`, `no_active_subscription`, `plan_not_found`, `subscription_not_found`, `invalid_notes`, `invalid_session_label`, `invalid_cancel`, `query_min_length_2`, `query_too_long`, `nothing_owed`, `overpayment_not_allowed`, `charge_already_void`, `charge_already_paid`, `charge_has_payments`, `nothing_to_invoice`, `invoice_not_found`, and `not_account_member`.
+Existing route-specific keys are unchanged. Common ones include `unauthorized`, `forbidden`, `csrf_failed`, `supabase_not_configured`, `server_error`, `charge_not_found`, `charge_account_mismatch`, `charge_is_void`, `allocation_exceeds_net_due`, `idempotency_key_conflict`, `template_not_found`, `class_not_found`, `session_not_found`, `content_not_found`, `booking_not_found`, `participant_not_found`, `already_booked`, `not_booked`, `booking_closed`, `capacity_not_configured`, `receipt_not_found`, `payment_not_found`, `email_taken`, `last_owner`, `overlapping_active_subscription`, `duplicate_name`, `account_not_found`, `same_plan`, `inactive_plan`, `no_active_subscription`, `plan_not_found`, `subscription_not_found`, `invalid_notes`, `invalid_session_label`, `invalid_cancel`, `query_min_length_2`, `query_too_long`, `nothing_owed`, `overpayment_not_allowed`, `charge_already_void`, `charge_already_paid`, `charge_has_payments`, `nothing_to_invoice`, `invoice_not_found`, `invoice_already_void`, `invalid_sent_at`, `invalid_invoice_status`, and `not_account_member`.
 
 ---
 
@@ -71,7 +71,7 @@ Personal keys are issued by an `owner` via `POST /api/admin/staff` (plaintext re
 | --- | --- |
 | `owner` | All `/api/admin/*` routes, including staff directory and participant merge |
 | `finance` | `/billing/*` (payments, refunds, discounts, subscriptions, expenses, `generate-subscription-charges`). Not scheduling writes, staff, merge, or Discord notification POSTs |
-| `front_desk` | `/scheduling/*` (including `/scheduling-v2/*`), `/waivers*`, `POST /participants/placeholders`, `POST /billing/subscriptions` (enrollment), `POST /billing/subscription-plan-change` (no-charge plan change), `POST /billing/record-payment`, `POST /billing/ledger/payments`, `POST /billing/charges`, `POST /billing/charges/:id/void`, `POST /billing/invoices`, `POST /billing/external-counterparty-accounts`. Not refunds, write-offs, discounts, expenses, prorated `subscription-upgrade`, `generate-subscription-charges`, staff, or merge |
+| `front_desk` | `/scheduling/*` (including `/scheduling-v2/*`), `/waivers*`, `POST /participants/placeholders`, `POST /billing/subscriptions` (enrollment), `POST /billing/subscription-plan-change` (no-charge plan change), `POST /billing/record-payment`, `POST /billing/ledger/payments`, `POST /billing/charges`, `POST /billing/charges/:id/void`, `POST /billing/invoices`, `POST /billing/invoices/:id/mark-sent`, `POST /billing/external-counterparty-accounts`. Not refunds, write-offs, discounts, expenses, prorated `subscription-upgrade`, `generate-subscription-charges`, staff, or merge |
 
 Unknown mutation paths default to `owner` only. Privileged-write identity is `req.staff.actorLabel` plus a `staff_audit_events` row. Body `created_by` / `recorded_by` remain optional client strings until each route adopts `req.staff`.
 
@@ -946,7 +946,7 @@ Migration `20260916174649` is applied in production as of 2026-09-24, so product
 
 ## Billing ledger (Cash App-style)
 
-Person-centric owed / paid / invoice screen. Routes live in `services/api/src/routes/admin/billing-ledger.js`. **Auth:** owner, finance, and front_desk (GET is already open to every staff role). Schema is migration `20261201234416_billing_ledger_invoices.sql` — **not applied to production**. Deploy the API build that selects `charges.participant_id` / `invoices` only after that migration is applied. `charges.source` is added by `20261201234420` (also in-repo, **not applied to production**). Ledger inserts set `source: "manual"` and retry without the column if it is missing, so they still work if only `20261201234416` is applied.
+Person-centric owed / paid / invoice screen. Routes live in `services/api/src/routes/admin/billing-ledger.js`. **Auth:** owner, finance, and front_desk (GET is already open to every staff role). Schema is migration `20261201234416_billing_ledger_invoices.sql` — **not applied to production**. Deploy the API build that selects `charges.participant_id` / `invoices` only after that migration is applied. `charges.source` is added by `20261201234420` (also in-repo, **not applied to production**). Ledger inserts set `source: "manual"` and retry without the column if it is missing, so they still work if only `20261201234416` is applied. Invoice `status=sent` and `sent_at` come from `20261211191000` (also in-repo, **not applied to production**). Apply that migration before deploying an API build that calls `POST /billing/invoices/:invoiceId/mark-sent` or filters `status=sent`.
 
 `person_id` and `participant_id` are aliases of the same UUID.
 
@@ -1025,7 +1025,7 @@ Per-person ledger: open charges (oldest due first), balance owed, invoices, paym
   "account": { "account_id": "uuid", "role": "member", "status": "active", "primary_contact_name": "...", "primary_contact_email": null, "primary_contact_phone": null },
   "balance_owed_cents": 7000,
   "open_charges": [{ "id": "uuid", "amount_cents": 3000, "outstanding_cents": 2000, "due_at": "YYYY-MM-DD", "status": "open" }],
-  "invoices": [{ "id": "uuid", "invoice_number": "INV-0001", "total_cents": 5000, "status": "issued" }],
+  "invoices": [{ "id": "uuid", "invoice_number": "INV-0001", "total_cents": 5000, "status": "issued", "sent_at": null }],
   "payments": [{ "id": "uuid", "amount_cents": 1000, "method": "cash", "allocations": [{ "charge_id": "uuid", "amount_cents": 1000 }] }],
   "receipts": [{ "id": "uuid", "receipt_number": 7, "receipt_kind": "money_in", "amount_cents": 1000 }],
   "entries": [{ "type": "payment | receipt | invoice | charge", "at": "ISO-8601", "id": "uuid" }]
@@ -1128,6 +1128,7 @@ Everything needed to print one invoice: header, person, account, and line items 
     "status": "issued",
     "total_cents": 8000,
     "currency": "USD",
+    "sent_at": null,
     "charge_ids": ["uuid"]
   },
   "person": { "person_id": "uuid", "full_name": "...", "email": null, "cell_phone": null },
@@ -1147,6 +1148,37 @@ Everything needed to print one invoice: header, person, account, and line items 
 ```
 
 **Errors:** `400` `invalid_invoice_id`; `404` `invoice_not_found`; `503` `invoice_schema_unavailable`
+
+Invoice objects on this route, the person ledger, and the list route include `sent_at` (`null` until marked sent). Status values are `issued`, `sent`, `paid`, `void`. Existing `issued` / `paid` / `void` callers are unchanged.
+
+### `GET /api/admin/billing/invoices`
+
+Paginated formal-invoice list. Optional `status` filter (`issued` | `sent` | `paid` | `void`).
+
+**Query:** `status` (optional), `limit` / `offset` (shared pagination; default limit 50, max 200).
+
+**Response:** `{ "ok": true, "rows": [{ "id", "invoice_number", "account_id", "participant_id", "issued_at", "due_at", "status", "total_cents", "currency", "sent_at", "charge_ids", ... }] }`
+
+**Errors:** `400` `invalid_pagination`, `invalid_invoice_status`; `503` `invoice_schema_unavailable`
+
+### `POST /api/admin/billing/invoices/:invoiceId/mark-sent`
+
+Record that an invoice was sent to the payer. Lifecycle is `issued` → `sent` → `paid` / `void`.
+
+**Body:** `{ "sent_at": "ISO-8601 optional" }` — omitted / empty defaults to now. Date-only `YYYY-MM-DD` is accepted as UTC midnight.
+
+**Behavior:**
+
+- `issued` → `sent`, sets `sent_at` (provided or now).
+- Already `sent`: **idempotent 200**; returns the existing `sent_at` and does not overwrite it.
+- `void`: `409` `invoice_already_void`.
+- `paid`: **does not downgrade** to `sent`. If `sent_at` is null, stamps it; if `sent_at` is already set, returns the row unchanged.
+
+**Response:** `{ "ok": true, "invoice": { "id", "status": "sent", "sent_at": "ISO-8601", ... } }` (`status` stays `paid` for the paid path).
+
+**Errors:** `400` `invalid_invoice_id`, `invalid_sent_at`; `404` `invoice_not_found`; `409` `invoice_already_void`; `503` `invoice_schema_unavailable`
+
+**Auth:** owner, finance, front_desk (same prefix as other `/billing/invoices*` writes).
 
 ---
 

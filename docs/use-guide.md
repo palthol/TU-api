@@ -110,6 +110,7 @@ What the numbered files do:
 - **20260921221500** — monthly-period uniqueness scope and per-class conversion billing baseline (applied)
 - **20261124120000** — placeholder participants + `create_placeholder_participant` (in-repo; do not apply to production from that change)
 - **20261211184500** — `create_subscription_with_initial_payment` prepaid enrollment helper (in-repo; do not apply to production from this change)
+- **20261211191000** — formal invoice `sent` status + `sent_at` (in-repo; do not apply to production from this change)
 
 ### 2.4 Make yourself admin
 

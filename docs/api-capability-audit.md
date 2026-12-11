@@ -137,7 +137,7 @@ All routes under `/api/admin` with `x-admin-key`. Full request/response shapes: 
 | Enrollment board | `GET /billing/enrollment-board` | `participants`, `account_members`, `subscriptions`, `waivers` |
 | Subscription plan change (no charge) | `POST /billing/subscription-plan-change` | RPC `change_subscription_plan_no_charge` (`20261201234413` + `20261201234424`, in-repo); new plan takes effect at `next_charge_date`; never inserts charges |
 | Subscription recurring charges | `POST /billing/generate-subscription-charges` | RPC `generate_subscription_charges` (`20261201234420`, in-repo); owner/finance; `dry_run` supported |
-| Billing ledger (manual charge / void / pay / invoice) | `POST /billing/charges`, `POST /billing/charges/:id/void`, `POST /billing/ledger/payments`, `POST /billing/invoices` | `20261201234416` (in-repo); inserts `charges.source='manual'` from `20261201234420`, with a missing-column retry |
+| Billing ledger (manual charge / void / pay / invoice) | `POST /billing/charges`, `POST /billing/charges/:id/void`, `POST /billing/ledger/payments`, `POST /billing/invoices`, `GET /billing/invoices`, `POST /billing/invoices/:id/mark-sent` | `20261201234416` (in-repo); inserts `charges.source='manual'` from `20261201234420`, with a missing-column retry; `sent` / `sent_at` from `20261211191000` |
 | Subscription upgrade (prorated) | `POST /billing/subscription-upgrade` | RPC `upgrade_subscription_prorated` |
 | Per-class charge from attendance | `POST /billing/per-class/charge-from-attendance` | RPC `create_pay_per_class_charge` |
 | Upgrade per-class → monthly | `POST /billing/per-class/upgrade-to-monthly` | RPC `upgrade_per_class_to_monthly` |
