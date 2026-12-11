@@ -13,7 +13,11 @@ import { registerBillingObligationRoutes } from './billing-obligations.js';
 import { registerBillingPlanRoutes } from './billing-plans.js';
 
 import { BillingService } from '../../services/billing/BillingService.js';
-import { enrollSubscription } from '../../services/billing/enrollSubscription.js';
+import {
+  enrollSubscription,
+  parseEnrollmentInitialPayment,
+  parseEnrollmentNextChargeDate,
+} from '../../services/billing/enrollSubscription.js';
 
 const PAYMENT_METHODS = new Set(['cash', 'card', 'cashapp', 'venmo', 'paypal', 'zelle', 'other']);
 const RECORD_PAYMENT_CHARGE_ERRORS = new Set([
@@ -293,6 +297,7 @@ export function registerAdminBillingRoutes(router, { supabase }) {
         create_initial_charge,
         notes,
         created_by,
+        next_charge_date,
       } = req.body || {};
 
       if (!participant_id || typeof participant_id !== 'string') {
@@ -324,6 +329,19 @@ export function registerAdminBillingRoutes(router, { supabase }) {
         return res.status(400).json({ ok: false, error: 'invalid_notes' });
       }
 
+      const initialPayment = parseEnrollmentInitialPayment(req.body);
+      if (initialPayment.error) {
+        return res.status(400).json({ ok: false, error: initialPayment.error });
+      }
+      if (initialPayment.ok && create_initial_charge === false) {
+        return res.status(400).json({ ok: false, error: 'initial_payment_requires_charge' });
+      }
+
+      const nextChargeDate = parseEnrollmentNextChargeDate(next_charge_date);
+      if (nextChargeDate.error) {
+        return res.status(400).json({ ok: false, error: nextChargeDate.error });
+      }
+
       const enrolled = await enrollSubscription(supabase, {
         participant_id: participant_id.trim(),
         plan_definition_id: planDefinitionId,
@@ -333,6 +351,8 @@ export function registerAdminBillingRoutes(router, { supabase }) {
         create_initial_charge,
         notes: notes || null,
         created_by: typeof created_by === 'string' && created_by.trim() ? created_by.trim() : 'admin_api',
+        next_charge_date: nextChargeDate.ok ? nextChargeDate.value : null,
+        initial_payment: initialPayment.ok ? initialPayment.value : null,
       });
       if (enrolled.error) {
         const context =
@@ -341,7 +361,7 @@ export function registerAdminBillingRoutes(router, { supabase }) {
       }
 
       const result = enrolled.data && typeof enrolled.data === 'object' ? enrolled.data : {};
-      return res.json({
+      const payload = {
         ok: true,
         subscription_id: result.subscription_id ?? null,
         account_id: result.account_id ?? null,
@@ -350,7 +370,12 @@ export function registerAdminBillingRoutes(router, { supabase }) {
         initial_charge_id: result.initial_charge_id ?? null,
         automatic_billing_starts_at: result.automatic_billing_starts_at ?? null,
         next_charge_date: result.next_charge_date ?? null,
-      });
+      };
+      if (initialPayment.ok) {
+        payload.payment_id = result.payment_id ?? null;
+        payload.receipt_id = result.receipt_id ?? null;
+      }
+      return res.json(payload);
     } catch (e) {
       console.error(e);
       return res.status(500).json({ ok: false, error: 'server_error' });

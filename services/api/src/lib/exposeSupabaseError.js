@@ -114,6 +114,13 @@ const MACHINE_KEY_STATUS = Object.freeze({
   invalid_email: 400,
   invalid_phone: 400,
   account_id_xor_account_name: 400,
+  invalid_payment_method: 400,
+  invalid_paid_at: 400,
+  invalid_next_charge_date: 400,
+  invalid_initial_payment: 400,
+  initial_payment_conflict: 400,
+  initial_payment_requires_charge: 400,
+  initial_charge_required: 400,
 });
 
 function statusForMachineKey(key) {

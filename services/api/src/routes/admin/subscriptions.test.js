@@ -269,6 +269,119 @@ describe('POST /api/admin/billing/subscriptions', () => {
       }),
     );
   });
+
+  it('records a prepaid initial payment against the enrollment charge', async () => {
+    const paymentId = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
+    const receiptId = 'ffffffff-ffff-4fff-8fff-ffffffffffff';
+    const chargeId = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+    const supabase = createSupabase({
+      rpcResult: {
+        data: {
+          subscription_id: SUBSCRIPTION_ID,
+          account_id: ACCOUNT_ID,
+          participant_id: PARTICIPANT_ID,
+          plan_definition_id: PLAN_ID,
+          initial_charge_id: chargeId,
+          automatic_billing_starts_at: '2026-02-10',
+          next_charge_date: '2026-02-10',
+          payment_id: paymentId,
+          receipt_id: receiptId,
+        },
+        error: null,
+      },
+    });
+
+    const res = await auth(
+      request(createApp(supabase))
+        .post('/api/admin/billing/subscriptions')
+        .send({
+          ...validBody,
+          starts_at: '2026-01-10',
+          next_charge_date: '2026-02-10',
+          prepaid: {
+            amount_cents: 10000,
+            method: 'card',
+            paid_at: '2026-01-10T15:30:00.000Z',
+            reference: 'paylink_synthetic_001',
+            notes: 'prepaid first period',
+            issued_by: 'front-desk',
+          },
+        }),
+    );
+
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({
+      ok: true,
+      subscription_id: SUBSCRIPTION_ID,
+      account_id: ACCOUNT_ID,
+      participant_id: PARTICIPANT_ID,
+      plan_definition_id: PLAN_ID,
+      initial_charge_id: chargeId,
+      automatic_billing_starts_at: '2026-02-10',
+      next_charge_date: '2026-02-10',
+      payment_id: paymentId,
+      receipt_id: receiptId,
+    });
+    expect(supabase.rpc).toHaveBeenCalledTimes(1);
+    expect(supabase.rpc).toHaveBeenCalledWith('create_subscription_with_initial_payment', {
+      p_participant_id: PARTICIPANT_ID,
+      p_plan_definition_id: PLAN_ID,
+      p_starts_at: '2026-01-10',
+      p_ends_at: null,
+      p_account_id: null,
+      p_create_initial_charge: true,
+      p_notes: null,
+      p_created_by: 'admin_api',
+      p_next_charge_date: '2026-02-10',
+      p_amount_cents: 10000,
+      p_method: 'card',
+      p_paid_at: '2026-01-10T15:30:00.000Z',
+      p_reference: 'paylink_synthetic_001',
+      p_payment_notes: 'prepaid first period',
+      p_issue_receipt: true,
+      p_issued_by: 'front-desk',
+      p_idempotency_key: null,
+    });
+    expect(supabase.from).not.toHaveBeenCalled();
+  });
+
+  it('rejects invalid prepaid fields before calling an RPC', async () => {
+    const supabase = createSupabase();
+    const app = createApp(supabase);
+    const cases = [
+      [{ ...validBody, initial_payment: { amount_cents: 0, method: 'card' } }, 'invalid_amount_cents'],
+      [{ ...validBody, initial_payment: { amount_cents: -500, method: 'cash' } }, 'invalid_amount_cents'],
+      [{ ...validBody, prepaid: { amount_cents: 10000, method: 'bitcoin' } }, 'invalid_payment_method'],
+      [{ ...validBody, initial_payment: { amount_cents: 10000, method: 'card', paid_at: 'not-a-date' } }, 'invalid_paid_at'],
+      [{ ...validBody, initial_payment: { amount_cents: 10000, method: 'card', paid_at: 20260110 } }, 'invalid_paid_at'],
+      [{ ...validBody, next_charge_date: '2026-13-40' }, 'invalid_next_charge_date'],
+      [{ ...validBody, next_charge_date: 'January 10' }, 'invalid_next_charge_date'],
+      [
+        {
+          ...validBody,
+          create_initial_charge: false,
+          initial_payment: { amount_cents: 10000, method: 'card' },
+        },
+        'initial_payment_requires_charge',
+      ],
+      [
+        {
+          ...validBody,
+          initial_payment: { amount_cents: 10000, method: 'card' },
+          prepaid: { amount_cents: 10000, method: 'cash' },
+        },
+        'initial_payment_conflict',
+      ],
+    ];
+
+    for (const [body, error] of cases) {
+      const res = await auth(request(app).post('/api/admin/billing/subscriptions').send(body));
+      expect(res.status, error).toBe(400);
+      expect(res.body, error).toEqual({ ok: false, error });
+    }
+
+    expect(supabase.rpc).not.toHaveBeenCalled();
+  });
 });
 
 describe('POST /api/admin/billing/per-class/upgrade-to-monthly', () => {
