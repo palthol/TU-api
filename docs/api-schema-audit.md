@@ -56,6 +56,7 @@ pending SQL was not pushed.
 | `20261124120000_placeholder_participants.sql` | `participants.is_placeholder`, `placeholder_reason`, `dob_is_placeholder`, `dob_placeholder_reason`; nullable `email`; RPC `create_placeholder_participant` | `POST /participants/placeholders`; `GET /billing/enrollment-board`; roster `is_placeholder` |
 | `20261211184500_subscription_enrollment_initial_payment.sql` | RPC `create_subscription_with_initial_payment(...)` wrapping `create_subscription` + `record_payment` | `POST /billing/subscriptions` optional `initial_payment` / `prepaid` + `next_charge_date` |
 | `20261211191000_invoice_sent_status.sql` | `invoices.status` allows `sent`; `invoices.sent_at` | `GET /billing/invoices?status=`, `POST /billing/invoices/:id/mark-sent`; listing/print payloads include `sent_at` |
+| `20261211200000_subscription_anniversary_billing.sql` | `subscriptions.billing_day`; anniversary `generate_subscription_charges`; prepaid RPC `p_billing_day` | `POST /billing/subscriptions` optional `billing_day`; `PATCH /billing/subscriptions/:id`; list/detail `billing_day` |
 
 **Verification (2026-09-03):**
 
@@ -89,9 +90,10 @@ Legend: **OK** = exists & matches.
 | `POST /billing/charge-discounts` | `charge_discounts` (+ `view_charge_net`) | OK — see §3 note on `applied_amount_cents` |
 | `POST /billing/charge-adjustments` | `charge_adjustments` | OK — `adjustment_type='write_off'`, `amount_cents>0` match checks |
 | `POST /billing/payment-refunds` | RPC `record_payment_refund(p_payment_id,p_amount_cents,p_reason,p_created_by,p_idempotency_key)` | OK — signature matches exactly |
-| `POST /billing/subscriptions` | RPC `create_subscription(...)`; optional `create_subscription_with_initial_payment(...)` | OK — 8-arg `create_subscription` unchanged (0020 / `20261201234420`); prepaid helper is `20261211184500` (in-repo); `plan_id`/`start_date` aliases; `409 overlapping_active_subscription` |
+| `POST /billing/subscriptions` | RPC `create_subscription(...)`; optional `create_subscription_with_initial_payment(...)` | OK — 8-arg `create_subscription` unchanged (0020 / `20261201234420`); prepaid helper is `20261211184500` + `p_billing_day` in `20261211200000` (in-repo); `plan_id`/`start_date` aliases; `409 overlapping_active_subscription` |
+| `PATCH /billing/subscriptions/:id` | `subscriptions.billing_day`, `next_charge_date` | In-repo only (`20261211200000`); not production-applied |
 | `POST /billing/subscription-plan-change` | RPC `change_subscription_plan_no_charge(...)` | In-repo only (`20261201234413` + `20261201234424`); not production-applied; next billing date |
-| `POST /billing/generate-subscription-charges` | RPC `generate_subscription_charges(p_dry_run)` | In-repo only (`20261201234420`); not production-applied |
+| `POST /billing/generate-subscription-charges` | RPC `generate_subscription_charges(p_dry_run)` | In-repo only (`20261201234420` + anniversary `20261211200000`); not production-applied |
 | `POST /billing/charges`, `POST /billing/charges/:id/void`, `POST /billing/ledger/payments`, `POST /billing/invoices`, `GET /billing/invoices`, `POST /billing/invoices/:id/mark-sent` | `charges`, `invoices`, RPCs `record_ledger_payment` / `create_invoice_from_open_charges` | In-repo only (`20261201234416`); `charges.source` from `20261201234420`; ledger retries without `source` if the column is missing; `sent` / `sent_at` from `20261211191000` |
 | `GET /billing/enrollment-board` | `participants`, `account_members`, `subscriptions`, `waivers` | OK in-repo after `20261124120000` |
 | `POST /billing/subscription-upgrade` | RPC `upgrade_subscription_prorated(...)` | OK |

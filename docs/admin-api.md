@@ -29,7 +29,7 @@ key.
 | Topic | Rule |
 |--------|------|
 | **Auth** | Header `x-admin-key`: shared `ADMIN_API_KEY` (owner compatibility) or a personal staff key; **or** a valid `__Host-tu_admin_session` cookie for `ADMIN_EMAIL`. Missing/wrong → `401 { ok: false, error: "unauthorized" }`. Role denied → `403 { ok: false, error: "forbidden" }`. Cookie-auth mutations without an allowlisted `Origin` → `403 csrf_failed`. Authenticated actor is `req.staff`; mutating admin requests append `staff_audit_events`. Public `POST /api/webhooks/stripe` is **not** admin-authenticated; it verifies Stripe-Signature against `STRIPE_WEBHOOK_SECRET` (API-ADR-006). |
-| **Supabase** | Server uses **service role**; internal billing/affiliate RPCs (`record_payment`, `record_ledger_payment`, `create_invoice_from_open_charges`, `record_payment_refund`, `merge_participants`, `create_subscription`, `create_subscription_with_initial_payment`, `create_placeholder_participant`, `change_subscription_plan_no_charge`, `upgrade_subscription_prorated`, `upgrade_per_class_to_monthly`, `create_pay_per_class_charge`, `generate_monthly_charges`, `generate_subscription_charges`, `create_affiliation`, `record_payment_affiliate_credits`, `get_referrer_credit_balance`, `apply_credits_to_account`, `can_attend_group_session`) are **service_role execute only** (migrations `0007` through `0009`, `0020`, `20260916174649`, `20261124120000`, `20261201234413`, `20261201234416`, `20261201234420`, `20261201234424`, `20261211184500`). RPCs `change_subscription_plan_no_charge`, `record_ledger_payment`, `create_invoice_from_open_charges`, `generate_subscription_charges`, and `create_subscription_with_initial_payment` are **in-repo only** until explicitly applied. Scheduling booking RPCs (`book_session`, `cancel_booking`, `check_in_booking`, `mark_booking_no_show`) are the same (`20261113190000`, in-repo until applied). |
+| **Supabase** | Server uses **service role**; internal billing/affiliate RPCs (`record_payment`, `record_ledger_payment`, `create_invoice_from_open_charges`, `record_payment_refund`, `merge_participants`, `create_subscription`, `create_subscription_with_initial_payment`, `create_placeholder_participant`, `change_subscription_plan_no_charge`, `upgrade_subscription_prorated`, `upgrade_per_class_to_monthly`, `create_pay_per_class_charge`, `generate_monthly_charges`, `generate_subscription_charges`, `create_affiliation`, `record_payment_affiliate_credits`, `get_referrer_credit_balance`, `apply_credits_to_account`, `can_attend_group_session`) are **service_role execute only** (migrations `0007` through `0009`, `0020`, `20260916174649`, `20261124120000`, `20261201234413`, `20261201234416`, `20261201234420`, `20261201234424`, `20261211184500`). RPCs `change_subscription_plan_no_charge`, `record_ledger_payment`, `create_invoice_from_open_charges`, `generate_subscription_charges`, and `create_subscription_with_initial_payment` are **in-repo only** until explicitly applied. Anniversary `subscriptions.billing_day` is migration `20261211200000` (also in-repo). Scheduling booking RPCs (`book_session`, `cancel_booking`, `check_in_booking`, `mark_booking_no_show`) are the same (`20261113190000`, in-repo until applied). |
 | **Cron / scheduler calls** | Discord notification routes and `POST /api/admin/billing/generate-monthly-charges` also accept header `x-cron-secret` when **`CRON_SECRET`** is set on the API (in addition to `x-admin-key`). Scheduler calls authenticate as actor `cron`. Discord retains its Render Cron runbook; monthly billing uses the Cloudflare Worker source in `workers/billing-cron/`, not yet deployed/configured. |
 | **Idempotency** | `POST .../record-payment` and `POST .../payment-refunds` accept optional `idempotency_key` (unique when set); replays return the same `payment_id` + `receipt_id` or `refund_id`. Public `POST /api/waivers/submit` accepts optional `idempotency_key` (unique when set) and otherwise derives a stable intent key; replays return the original success envelope. Stripe webhooks use Stripe event ids plus `stripe:pi_<payment_intent_id>` / `stripe:re_<refund_id>` as `record_payment` / `record_payment_refund` keys. |
 | **Backdated charges** | When inserting charges manually (SQL or future endpoint), set `coverage_start`, `coverage_end`, and `due_at` to the real period; add a `notes` reason (e.g. entered after class) |
@@ -57,7 +57,7 @@ Database failures are mapped by Postgres / PostgREST code before any raw text is
 | `turnstile_failed` | `400` | `TURNSTILE_SECRET_KEY` is set and the Turnstile token is missing or siteverify failed |
 | `payload_too_large` | `413` | Public POST JSON body exceeded the route limit |
 
-Existing route-specific keys are unchanged. Common ones include `unauthorized`, `forbidden`, `csrf_failed`, `supabase_not_configured`, `server_error`, `charge_not_found`, `charge_account_mismatch`, `charge_is_void`, `allocation_exceeds_net_due`, `idempotency_key_conflict`, `template_not_found`, `class_not_found`, `session_not_found`, `content_not_found`, `booking_not_found`, `participant_not_found`, `already_booked`, `not_booked`, `booking_closed`, `capacity_not_configured`, `receipt_not_found`, `payment_not_found`, `email_taken`, `last_owner`, `overlapping_active_subscription`, `duplicate_name`, `account_not_found`, `same_plan`, `inactive_plan`, `no_active_subscription`, `plan_not_found`, `subscription_not_found`, `invalid_notes`, `invalid_session_label`, `invalid_cancel`, `query_min_length_2`, `query_too_long`, `nothing_owed`, `overpayment_not_allowed`, `charge_already_void`, `charge_already_paid`, `charge_has_payments`, `nothing_to_invoice`, `invoice_not_found`, `invoice_already_void`, `invalid_sent_at`, `invalid_invoice_status`, and `not_account_member`.
+Existing route-specific keys are unchanged. Common ones include `unauthorized`, `forbidden`, `csrf_failed`, `supabase_not_configured`, `server_error`, `charge_not_found`, `charge_account_mismatch`, `charge_is_void`, `allocation_exceeds_net_due`, `idempotency_key_conflict`, `template_not_found`, `class_not_found`, `session_not_found`, `content_not_found`, `booking_not_found`, `participant_not_found`, `already_booked`, `not_booked`, `booking_closed`, `capacity_not_configured`, `receipt_not_found`, `payment_not_found`, `email_taken`, `last_owner`, `overlapping_active_subscription`, `duplicate_name`, `account_not_found`, `same_plan`, `inactive_plan`, `no_active_subscription`, `plan_not_found`, `subscription_not_found`, `invalid_notes`, `invalid_session_label`, `invalid_cancel`, `query_min_length_2`, `query_too_long`, `nothing_owed`, `overpayment_not_allowed`, `charge_already_void`, `charge_already_paid`, `charge_has_payments`, `nothing_to_invoice`, `invoice_not_found`, `invoice_already_void`, `invalid_sent_at`, `invalid_invoice_status`, `invalid_billing_day`, `no_updates`, and `not_account_member`.
 
 ---
 
@@ -71,7 +71,7 @@ Personal keys are issued by an `owner` via `POST /api/admin/staff` (plaintext re
 | --- | --- |
 | `owner` | All `/api/admin/*` routes, including staff directory and participant merge |
 | `finance` | `/billing/*` (payments, refunds, discounts, subscriptions, expenses, `generate-subscription-charges`). Not scheduling writes, staff, merge, or Discord notification POSTs |
-| `front_desk` | `/scheduling/*` (including `/scheduling-v2/*`), `/waivers*`, `POST /participants/placeholders`, `POST /billing/subscriptions` (enrollment), `POST /billing/subscription-plan-change` (no-charge plan change), `POST /billing/record-payment`, `POST /billing/ledger/payments`, `POST /billing/charges`, `POST /billing/charges/:id/void`, `POST /billing/invoices`, `POST /billing/invoices/:id/mark-sent`, `POST /billing/external-counterparty-accounts`. Not refunds, write-offs, discounts, expenses, prorated `subscription-upgrade`, `generate-subscription-charges`, staff, or merge |
+| `front_desk` | `/scheduling/*` (including `/scheduling-v2/*`), `/waivers*`, `POST /participants/placeholders`, `POST /billing/subscriptions` (enrollment), `PATCH /billing/subscriptions/:id` (`billing_day` / `next_charge_date`), `POST /billing/subscription-plan-change` (no-charge plan change), `POST /billing/record-payment`, `POST /billing/ledger/payments`, `POST /billing/charges`, `POST /billing/charges/:id/void`, `POST /billing/invoices`, `POST /billing/invoices/:id/mark-sent`, `POST /billing/external-counterparty-accounts`. Not refunds, write-offs, discounts, expenses, prorated `subscription-upgrade`, `generate-subscription-charges`, staff, or merge |
 
 Unknown mutation paths default to `owner` only. Privileged-write identity is `req.staff.actorLabel` plus a `staff_audit_events` row. Body `created_by` / `recorded_by` remain optional client strings until each route adopts `req.staff`.
 
@@ -405,6 +405,8 @@ Optional **`initial_payment`** (alias **`prepaid`**) records that the first peri
 
 Optional **`next_charge_date`** sets the billing cursor when the prepaid cycle does not start on the 1st. The initial charge’s `coverage_end` becomes the day before that date, and `automatic_billing_starts_at` / `next_charge_date` persist it. When omitted, enrollment still uses calendar month-end (existing behavior).
 
+Optional **`billing_day`** (`integer` 1–31) stores an anniversary anchor on `subscriptions.billing_day` (migration `20261211200000`, **in-repo only** — do not `db push` without operator approval). When set and `next_charge_date` is omitted, enrollment computes the next anniversary after the initial coverage start (clamped to that month’s last day) and uses it as `next_charge_date`. `null` / omitted keeps calendar-month billing. Invalid values (`0`, `32`, non-integers) are `400 invalid_billing_day`.
+
 **Body (JSON):**
 
 ```json
@@ -420,6 +422,7 @@ Optional **`next_charge_date`** sets the billing cursor when the prepaid cycle d
   "notes": "optional text",
   "created_by": "optional; defaults to admin_api",
   "next_charge_date": "YYYY-MM-DD optional billing anchor (must be after the initial coverage start)",
+  "billing_day": "integer 1-31 optional anniversary day; omit or null for calendar-month billing",
   "initial_payment": {
     "amount_cents": 10000,
     "method": "card",
@@ -449,6 +452,7 @@ Sibling admin UI may send `{ "participant_id", "account_id?", "plan_id", "start_
   "initial_charge_id": "uuid | null",
   "automatic_billing_starts_at": "YYYY-MM-DD | null",
   "next_charge_date": "YYYY-MM-DD | null",
+  "billing_day": "1-31 | null",
   "payment_id": "uuid included only when initial_payment / prepaid was sent",
   "receipt_id": "uuid | null included only when initial_payment / prepaid was sent"
 }
@@ -478,16 +482,52 @@ and creates neither access nor an initial charge.
 explicit `create_initial_charge: true` on a non-monthly plan, plan lookup failure,
 or date validation failure. Prepaid field errors: `invalid_initial_payment`,
 `initial_payment_conflict`, `invalid_amount_cents`, `invalid_payment_method`,
-`invalid_paid_at`, `invalid_next_charge_date`, `initial_payment_requires_charge`,
+`invalid_paid_at`, `invalid_next_charge_date`, `invalid_billing_day`, `initial_payment_requires_charge`,
 `initial_charge_required`. `409` `overlapping_active_subscription` when the
 participant already has an intersecting **active** subscription. `401` `unauthorized`;
 `403` `forbidden`. The prepaid RPC is **in-repo only**; apply `20261211184500`
 (and its `create_subscription` / `record_payment` dependencies) before deploying
-an API build that sends `initial_payment`.
+an API build that sends `initial_payment`. Apply `20261211200000` before deploying
+an API build that sends `billing_day`.
 
 Bulk enrollment of existing monthly payers is **not** an HTTP flag. Use the
 operator CLI in [subscription-backfill.md](./subscription-backfill.md) (default
 dry-run; `--apply` is enrollment-only with `create_initial_charge: false`).
+
+---
+
+### `PATCH /api/admin/billing/subscriptions/:id`
+
+Updates `billing_day` and/or `next_charge_date` on an existing subscription. **Auth:** `requireAdmin`. Mutations: **owner**, **finance**, and **front_desk** (same path prefix as enrollment). Migration `20261211200000` is **in-repo only** — apply it before deploying this route.
+
+At least one of `billing_day` or `next_charge_date` is required (`400 no_updates`). `billing_day` is an integer 1–31, or `null` to return to calendar-month billing. `next_charge_date` is `YYYY-MM-DD` or `null` (clears the generator cursor and `automatic_billing_starts_at`). Setting `next_charge_date` also writes `automatic_billing_starts_at` to the same date.
+
+**Body (JSON):**
+
+```json
+{
+  "billing_day": 16,
+  "next_charge_date": "2027-01-16"
+}
+```
+
+**Response:**
+
+```json
+{
+  "ok": true,
+  "subscription_id": "uuid",
+  "account_id": "uuid",
+  "participant_id": "uuid",
+  "plan_definition_id": "uuid",
+  "status": "active",
+  "billing_day": 16,
+  "next_charge_date": "2027-01-16",
+  "automatic_billing_starts_at": "2027-01-16"
+}
+```
+
+**Errors:** `400 invalid_subscription_id`, `invalid_billing_day`, `invalid_next_charge_date`, `no_updates`; `404 subscription_not_found`; `503 subscription_schema_unavailable` when `billing_day` is not on the database yet; `401` / `403`.
 
 ---
 
@@ -549,7 +589,7 @@ At least one is required. Both may be sent together (AND).
 **Response (no current enrollment, including production’s empty subscriptions):**
 
 ```json
-{ "ok": true, "plan": null }
+{ "ok": true, "plan": null, "billing_day": null, "next_charge_date": null }
 ```
 
 **Response (enrolled):**
@@ -564,9 +604,13 @@ At least one is required. Both may be sent together (AND).
     "billing_cadence": "monthly",
     "price_cents": 10000,
     "is_active": true
-  }
+  },
+  "billing_day": 16,
+  "next_charge_date": "2027-01-16"
 }
 ```
+
+`billing_day` / `next_charge_date` are `null` when there is no current enrollment, and when the current row still uses calendar-month billing (`billing_day` null). They require migration `20261211200000`.
 
 A subscription is current when `status = 'active'`, `starts_at` is today or
 earlier (America/New_York calendar date), and `ends_at` is null or today or
@@ -619,7 +663,9 @@ A subscription is current with the same rule as `GET /billing/subscriptions/curr
         "plan_id": "uuid",
         "plan_name": "Basic Group Plan",
         "status": "active",
-        "start_date": "2026-11-01"
+        "start_date": "2026-11-01",
+        "billing_day": 16,
+        "next_charge_date": "2027-01-16"
       }
     }
   ]
@@ -636,7 +682,7 @@ A subscription is current with the same rule as `GET /billing/subscriptions/curr
 
 Plan-based recurring generator. Calls service-role-only `generate_subscription_charges(p_dry_run)`. **Auth:** `requireAdmin`. Mutations: **owner** and **finance** (not front_desk, not `x-cron-secret`). Migration `20261201234420` is **in-repo only** — do not `db push` without operator approval.
 
-For each **active** `billing_mode = 'monthly'` subscription with `next_charge_date` ≤ America/New_York today, creates one `monthly_period` charge at the (pending or current) plan price, advances `next_charge_date` by one calendar month, and stops at `term_end` / `ends_at`. Paid-upfront (`billing_mode = 'upfront'`) subscriptions are skipped. Safe to run twice (unique `(subscription_id, period_start)` plus the cursor). Pending plan swaps apply when that next period is billed.
+For each **active** `billing_mode = 'monthly'` subscription with `next_charge_date` ≤ America/New_York today, creates one `monthly_period` charge at the (pending or current) plan price and stops at `term_end` / `ends_at`. When `billing_day` is **null** (the default), coverage ends on the last day of that calendar month and `next_charge_date` becomes the 1st of the following month (existing behavior). When `billing_day` is 1–31, the next period starts on that day in the following calendar month, clamped to that month’s last day (`LEAST(billing_day, last_day)`), `period_end` is the day before, and `next_charge_date` advances to that next start (e.g. 16 → Dec 16–Jan 15 then Jan 16; 29 → Dec 29–Jan 28 then Jan 29 → Feb 28 in a common year → Mar 29). Paid-upfront (`billing_mode = 'upfront'`) subscriptions are skipped. Safe to run twice (unique `(subscription_id, period_start)` plus the cursor). Pending plan swaps apply when that next period is billed. Apply `20261201234420` and `20261211200000` before deploying a build that relies on anniversary billing.
 
 **Dry-run** (no writes):
 
