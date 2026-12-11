@@ -3,6 +3,7 @@ const UUID_RE =
 const INTEGER_RE = /^-?\d+$/;
 
 export const ATTENDANCE_STATUSES = new Set(['present', 'no_show', 'cancelled']);
+export const INVOICE_STATUSES = new Set(['issued', 'sent', 'paid', 'void']);
 export const DEFAULT_PAGE_LIMIT = 50;
 export const MAX_PAGE_LIMIT = 200;
 export const SEARCH_QUERY_MIN_LENGTH = 2;

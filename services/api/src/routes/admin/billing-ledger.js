@@ -10,7 +10,9 @@
 
 import {
   escapeIlikeLiteral,
+  INVOICE_STATUSES,
   parseIsoDate,
+  parseIsoDateTime,
   parsePagination,
   parseSearchQuery,
   parseUuid,
@@ -22,6 +24,29 @@ import { nyCalendarDate } from '../../lib/gymTime.js';
 export const LEDGER_PAYMENT_METHODS = new Set(['cash', 'card', 'other']);
 const DESCRIPTION_MAX = 500;
 const VOID_REASON_MAX = 500;
+
+function parseOptionalSentAt(value) {
+  if (value == null || value === '') return { value: null };
+  if (typeof value !== 'string') return { error: 'invalid_sent_at' };
+  const asDate = parseIsoDate(value);
+  const asDateTime = parseIsoDateTime(value);
+  if (!asDate && !asDateTime) return { error: 'invalid_sent_at' };
+  return { value: asDateTime || `${asDate}T00:00:00.000Z` };
+}
+
+async function invoiceLinesForIds(supabase, invoiceIds) {
+  const ids = (invoiceIds || []).filter(Boolean);
+  if (!ids.length) return { lines: [] };
+  const { data, error } = await supabase
+    .from('invoice_charges')
+    .select('invoice_id, charge_id')
+    .in('invoice_id', ids);
+  if (error) {
+    if (isMissingRelation(error, 'invoice_charges')) return { lines: [] };
+    return { error };
+  }
+  return { lines: data || [] };
+}
 
 function handler(supabase, run) {
   return async (req, res) => {
@@ -709,6 +734,57 @@ export function registerBillingLedgerRoutes(router, { supabase }) {
   );
 
   router.get(
+    '/billing/invoices',
+    handler(supabase, async (req, res) => {
+      const page = parsePagination(req.query);
+      if (!page.ok) return res.status(400).json({ ok: false, error: page.error });
+
+      let status = null;
+      if (req.query.status != null && req.query.status !== '') {
+        if (typeof req.query.status !== 'string' || !INVOICE_STATUSES.has(req.query.status.trim())) {
+          return res.status(400).json({ ok: false, error: 'invalid_invoice_status' });
+        }
+        status = req.query.status.trim();
+      }
+
+      let query = supabase
+        .from('invoices')
+        .select('*')
+        .order('issued_at', { ascending: false })
+        .order('created_at', { ascending: false })
+        .range(page.offset, page.offset + page.limit - 1);
+      if (status) query = query.eq('status', status);
+
+      const { data: invoiceRows, error: invoiceErr } = await query;
+      if (invoiceErr) {
+        if (isMissingRelation(invoiceErr, 'invoices')) {
+          return res.status(503).json({ ok: false, error: 'invoice_schema_unavailable' });
+        }
+        return sendDatabaseError(res, invoiceErr, { context: 'billing.ledger.invoices.list' });
+      }
+
+      const invoices = invoiceRows || [];
+      const lineResult = await invoiceLinesForIds(
+        supabase,
+        invoices.map((row) => row.id),
+      );
+      if (lineResult.error) {
+        return sendDatabaseError(res, lineResult.error, { context: 'billing.ledger.invoices.list.lines' });
+      }
+
+      return res.json({
+        ok: true,
+        rows: invoices.map((row) =>
+          publicInvoice(
+            row,
+            lineResult.lines.filter((line) => line.invoice_id === row.id),
+          ),
+        ),
+      });
+    }),
+  );
+
+  router.get(
     '/billing/invoices/:invoiceId',
     handler(supabase, async (req, res) => {
       const invoiceId = parseUuid(req.params.invoiceId);
@@ -809,6 +885,72 @@ export function registerBillingLedgerRoutes(router, { supabase }) {
       });
     }),
   );
+
+  router.post(
+    '/billing/invoices/:invoiceId/mark-sent',
+    handler(supabase, async (req, res) => {
+      const invoiceId = parseUuid(req.params.invoiceId);
+      if (!invoiceId) return res.status(400).json({ ok: false, error: 'invalid_invoice_id' });
+
+      const sentAtParsed = parseOptionalSentAt(req.body?.sent_at);
+      if (sentAtParsed.error) return res.status(400).json({ ok: false, error: sentAtParsed.error });
+      const sentAt = sentAtParsed.value || new Date().toISOString();
+
+      const { data: invoice, error: invoiceErr } = await supabase
+        .from('invoices')
+        .select('*')
+        .eq('id', invoiceId)
+        .maybeSingle();
+      if (invoiceErr) {
+        if (isMissingRelation(invoiceErr, 'invoices')) {
+          return res.status(503).json({ ok: false, error: 'invoice_schema_unavailable' });
+        }
+        return sendDatabaseError(res, invoiceErr, { context: 'billing.ledger.invoice.mark_sent.load' });
+      }
+      if (!invoice) return res.status(404).json({ ok: false, error: 'invoice_not_found' });
+      if (invoice.status === 'void') {
+        return res.status(409).json({ ok: false, error: 'invoice_already_void' });
+      }
+
+      const alreadySent = invoice.status === 'sent';
+      const paidKeepStatus = invoice.status === 'paid';
+      const skipWrite = alreadySent || (paidKeepStatus && invoice.sent_at);
+      let saved = invoice;
+
+      if (!skipWrite) {
+        const patch = {
+          updated_at: new Date().toISOString(),
+          sent_at: invoice.sent_at || sentAt,
+        };
+        if (!paidKeepStatus) {
+          patch.status = 'sent';
+        }
+        const { data: updated, error: updateErr } = await supabase
+          .from('invoices')
+          .update(patch)
+          .eq('id', invoiceId)
+          .select('*')
+          .single();
+        if (updateErr || !updated) {
+          if (isMissingColumnError(updateErr, 'sent_at')) {
+            return res.status(503).json({ ok: false, error: 'invoice_schema_unavailable' });
+          }
+          return sendDatabaseError(res, updateErr, { context: 'billing.ledger.invoice.mark_sent' });
+        }
+        saved = updated;
+      }
+
+      const lineResult = await invoiceLinesForIds(supabase, [invoiceId]);
+      if (lineResult.error) {
+        return sendDatabaseError(res, lineResult.error, { context: 'billing.ledger.invoice.mark_sent.lines' });
+      }
+
+      return res.json({
+        ok: true,
+        invoice: publicInvoice(saved, lineResult.lines),
+      });
+    }),
+  );
 }
 
 function publicCharge(row, extra = {}) {
@@ -848,6 +990,7 @@ function publicInvoice(row, lines = []) {
     total_cents: row.total_cents,
     currency: row.currency ?? 'USD',
     notes: row.notes ?? null,
+    sent_at: row.sent_at ?? null,
     created_at: row.created_at ?? null,
     charge_ids: lines.map((line) => line.charge_id),
   };
