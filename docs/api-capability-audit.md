@@ -132,7 +132,7 @@ All routes under `/api/admin` with `x-admin-key`. Full request/response shapes: 
 | Refund member payment | `POST /billing/payment-refunds` | RPC `record_payment_refund` |
 | Charge write-off | `POST /billing/charge-adjustments` | `charge_adjustments` |
 | Charge discounts | `GET/POST /billing/charge-discounts` | `charge_discounts`, discount-aware `view_charge_net` (**0019**) |
-| Subscription enrollment | `POST /billing/subscriptions` | RPC `create_subscription` (**0020**); `plan_id`/`start_date` aliases; `409 overlapping_active_subscription`; `create_initial_charge: false` for no-charge enroll |
+| Subscription enrollment | `POST /billing/subscriptions` | RPC `create_subscription` (**0020**); optional prepaid RPC `create_subscription_with_initial_payment` (`20261211184500`, in-repo); `plan_id`/`start_date` aliases; `409 overlapping_active_subscription`; `create_initial_charge: false` for no-charge enroll |
 | Placeholder create + optional enroll | `POST /participants/placeholders` | RPC `create_placeholder_participant` (`20261124120000`, in-repo) |
 | Enrollment board | `GET /billing/enrollment-board` | `participants`, `account_members`, `subscriptions`, `waivers` |
 | Subscription plan change (no charge) | `POST /billing/subscription-plan-change` | RPC `change_subscription_plan_no_charge` (`20261201234413` + `20261201234424`, in-repo); new plan takes effect at `next_charge_date`; never inserts charges |

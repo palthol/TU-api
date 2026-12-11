@@ -29,7 +29,7 @@ key.
 | Topic | Rule |
 |--------|------|
 | **Auth** | Header `x-admin-key`: shared `ADMIN_API_KEY` (owner compatibility) or a personal staff key; **or** a valid `__Host-tu_admin_session` cookie for `ADMIN_EMAIL`. Missing/wrong → `401 { ok: false, error: "unauthorized" }`. Role denied → `403 { ok: false, error: "forbidden" }`. Cookie-auth mutations without an allowlisted `Origin` → `403 csrf_failed`. Authenticated actor is `req.staff`; mutating admin requests append `staff_audit_events`. Public `POST /api/webhooks/stripe` is **not** admin-authenticated; it verifies Stripe-Signature against `STRIPE_WEBHOOK_SECRET` (API-ADR-006). |
-| **Supabase** | Server uses **service role**; internal billing/affiliate RPCs (`record_payment`, `record_ledger_payment`, `create_invoice_from_open_charges`, `record_payment_refund`, `merge_participants`, `create_subscription`, `create_placeholder_participant`, `change_subscription_plan_no_charge`, `upgrade_subscription_prorated`, `upgrade_per_class_to_monthly`, `create_pay_per_class_charge`, `generate_monthly_charges`, `generate_subscription_charges`, `create_affiliation`, `record_payment_affiliate_credits`, `get_referrer_credit_balance`, `apply_credits_to_account`, `can_attend_group_session`) are **service_role execute only** (migrations `0007` through `0009`, `0020`, `20260916174649`, `20261124120000`, `20261201234413`, `20261201234416`, `20261201234420`, `20261201234424`). RPCs `change_subscription_plan_no_charge`, `record_ledger_payment`, `create_invoice_from_open_charges`, and `generate_subscription_charges` are **in-repo only** until explicitly applied. Scheduling booking RPCs (`book_session`, `cancel_booking`, `check_in_booking`, `mark_booking_no_show`) are the same (`20261113190000`, in-repo until applied). |
+| **Supabase** | Server uses **service role**; internal billing/affiliate RPCs (`record_payment`, `record_ledger_payment`, `create_invoice_from_open_charges`, `record_payment_refund`, `merge_participants`, `create_subscription`, `create_subscription_with_initial_payment`, `create_placeholder_participant`, `change_subscription_plan_no_charge`, `upgrade_subscription_prorated`, `upgrade_per_class_to_monthly`, `create_pay_per_class_charge`, `generate_monthly_charges`, `generate_subscription_charges`, `create_affiliation`, `record_payment_affiliate_credits`, `get_referrer_credit_balance`, `apply_credits_to_account`, `can_attend_group_session`) are **service_role execute only** (migrations `0007` through `0009`, `0020`, `20260916174649`, `20261124120000`, `20261201234413`, `20261201234416`, `20261201234420`, `20261201234424`, `20261211184500`). RPCs `change_subscription_plan_no_charge`, `record_ledger_payment`, `create_invoice_from_open_charges`, `generate_subscription_charges`, and `create_subscription_with_initial_payment` are **in-repo only** until explicitly applied. Scheduling booking RPCs (`book_session`, `cancel_booking`, `check_in_booking`, `mark_booking_no_show`) are the same (`20261113190000`, in-repo until applied). |
 | **Cron / scheduler calls** | Discord notification routes and `POST /api/admin/billing/generate-monthly-charges` also accept header `x-cron-secret` when **`CRON_SECRET`** is set on the API (in addition to `x-admin-key`). Scheduler calls authenticate as actor `cron`. Discord retains its Render Cron runbook; monthly billing uses the Cloudflare Worker source in `workers/billing-cron/`, not yet deployed/configured. |
 | **Idempotency** | `POST .../record-payment` and `POST .../payment-refunds` accept optional `idempotency_key` (unique when set); replays return the same `payment_id` + `receipt_id` or `refund_id`. Public `POST /api/waivers/submit` accepts optional `idempotency_key` (unique when set) and otherwise derives a stable intent key; replays return the original success envelope. Stripe webhooks use Stripe event ids plus `stripe:pi_<payment_intent_id>` / `stripe:re_<refund_id>` as `record_payment` / `record_payment_refund` keys. |
 | **Backdated charges** | When inserting charges manually (SQL or future endpoint), set `coverage_start`, `coverage_end`, and `due_at` to the real period; add a `notes` reason (e.g. entered after class) |
@@ -397,9 +397,13 @@ Calls RPC `record_payment_refund`: inserts `payment_refunds`, shrinks `payment_a
 
 ### `POST /api/admin/billing/subscriptions`
 
-Creates an **active** subscription for an existing participant on a plan (enrollment). This is the name-based enrollment form path. Calls RPC `create_subscription` (migration **0020**). **Auth:** `requireAdmin`. Mutations: **owner**, **finance**, and **front_desk**.
+Creates an **active** subscription for an existing participant on a plan (enrollment). This is the name-based enrollment form path. Calls RPC `create_subscription` (migration **0020**) when no prepaid fields are sent. **Auth:** `requireAdmin`. Mutations: **owner**, **finance**, and **front_desk**.
 
 For enrollment **without** a first charge, send `create_initial_charge: false`. That is the same helper as the subscription-backfill CLI.
+
+Optional **`initial_payment`** (alias **`prepaid`**) records that the first period was already paid (card, cash, Pay Link, etc.). That path calls RPC `create_subscription_with_initial_payment` (migration `20261211184500`, **in-repo only** — do not `db push` without operator approval) so the subscription, initial charge, payment, allocation, and optional money-in receipt are one transaction. The first period is marked `paid` and does **not** appear in `view_payer_payment_reminders`. Omitting the object leaves the existing unpaid-first-charge enrollment behavior unchanged.
+
+Optional **`next_charge_date`** sets the billing cursor when the prepaid cycle does not start on the 1st. The initial charge’s `coverage_end` becomes the day before that date, and `automatic_billing_starts_at` / `next_charge_date` persist it. When omitted, enrollment still uses calendar month-end (existing behavior).
 
 **Body (JSON):**
 
@@ -414,9 +418,22 @@ For enrollment **without** a first charge, send `create_initial_charge: false`. 
   "account_id": "uuid optional; defaults to participant's first account_members row",
   "create_initial_charge": "boolean optional; defaults to true for paid monthly plans and false for free/non-monthly plans",
   "notes": "optional text",
-  "created_by": "optional; defaults to admin_api"
+  "created_by": "optional; defaults to admin_api",
+  "next_charge_date": "YYYY-MM-DD optional billing anchor (must be after the initial coverage start)",
+  "initial_payment": {
+    "amount_cents": 10000,
+    "method": "card",
+    "paid_at": "ISO-8601 optional",
+    "reference": "optional",
+    "notes": "optional payment notes (distinct from subscription notes)",
+    "issued_by": "optional; defaults to created_by / admin_api",
+    "issue_receipt": true,
+    "idempotency_key": "optional-unique-string"
+  }
 }
 ```
+
+`prepaid` is accepted as an alias of `initial_payment`. Sending both is `400 initial_payment_conflict`. Payment `method` matches `POST /billing/record-payment`: `cash`, `card`, `cashapp`, `venmo`, `paypal`, `zelle`, `other`. `amount_cents` is a positive integer. `create_initial_charge: false` cannot be combined with a prepaid object (`400 initial_payment_requires_charge`).
 
 Sibling admin UI may send `{ "participant_id", "account_id?", "plan_id", "start_date?", "create_initial_charge": false }`. `plan_id` is accepted as an alias of `plan_definition_id`; `start_date` is accepted as an alias of `starts_at`. HTTP **200** (not 201) with the fields below.
 
@@ -431,7 +448,9 @@ Sibling admin UI may send `{ "participant_id", "account_id?", "plan_id", "start_
   "plan_definition_id": "uuid",
   "initial_charge_id": "uuid | null",
   "automatic_billing_starts_at": "YYYY-MM-DD | null",
-  "next_charge_date": "YYYY-MM-DD | null"
+  "next_charge_date": "YYYY-MM-DD | null",
+  "payment_id": "uuid included only when initial_payment / prepaid was sent",
+  "receipt_id": "uuid | null included only when initial_payment / prepaid was sent"
 }
 ```
 
@@ -457,9 +476,14 @@ and creates neither access nor an initial charge.
 
 **Errors:** `400` — participant/plan not found, inactive plan, no account binding,
 explicit `create_initial_charge: true` on a non-monthly plan, plan lookup failure,
-or date validation failure. `409` `overlapping_active_subscription` when the
+or date validation failure. Prepaid field errors: `invalid_initial_payment`,
+`initial_payment_conflict`, `invalid_amount_cents`, `invalid_payment_method`,
+`invalid_paid_at`, `invalid_next_charge_date`, `initial_payment_requires_charge`,
+`initial_charge_required`. `409` `overlapping_active_subscription` when the
 participant already has an intersecting **active** subscription. `401` `unauthorized`;
-`403` `forbidden`.
+`403` `forbidden`. The prepaid RPC is **in-repo only**; apply `20261211184500`
+(and its `create_subscription` / `record_payment` dependencies) before deploying
+an API build that sends `initial_payment`.
 
 Bulk enrollment of existing monthly payers is **not** an HTTP flag. Use the
 operator CLI in [subscription-backfill.md](./subscription-backfill.md) (default

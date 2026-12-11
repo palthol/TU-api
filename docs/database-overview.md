@@ -30,6 +30,8 @@ No historical data is changed. Local real-Supabase evidence is recorded in
 Create participant and waiver (and related rows); query `view_waiver_documents` for PDF/reporting. RLS: admin-only. Staff may also create placeholder participants (`create_placeholder_participant`) who can book/check in before a waiver exists.
 - **Placeholder enrollment**
   Atomic create of participant + account (new or existing) + membership, optionally `create_subscription` with `create_initial_charge := false`. Duplicate unmerged `full_name` raises `duplicate_name`. Do not apply `20261124120000` to production from this change.
+- **Prepaid enrollment**
+  Optional `POST /billing/subscriptions` `initial_payment` / `prepaid` calls `create_subscription_with_initial_payment` (`20261211184500`, in-repo) so the first-period charge is paid and allocated in the same transaction as enrollment. Do not `db push` that migration from this change.
 - **Billing**
   - Create accounts, plans, subscriptions; create charges and payments manually or via your app.
   - **Monthly charge generation (repository):** `generate_subscription_charges(dry_run)` (migration `20261201234420`, **not applied to production**) bills active subscriptions from `next_charge_date` at the catalog plan price. Contract `term_end` / `billing_mode` (`monthly` or `upfront`) live on `subscriptions`. Unique `(subscription_id, period_start)` prevents double-charging a period. `charges.source` is `subscription` / `enrollment` / `manual` / `proration`. `generate_monthly_charges()` still reads only explicitly active `billing_obligations` (empty in production). Do not `db push` these migrations from an agent run.
