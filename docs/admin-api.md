@@ -1683,7 +1683,7 @@ Per-IP rate limit uses the same default (**60 / 15 minutes**) and the same env k
 
 ### `POST /api/admin/notifications/discord/payment-reminders`
 
-Reads **`view_payer_payment_reminders`** (one outstanding charge per row; overdue + due within 3 days) and posts a formatted message to **`DISCORD_WEBHOOK_URL`**.
+Reads **`view_payer_payment_reminders`** (one outstanding charge per row; overdue + due within 3 days) and posts a formatted message to **`DISCORD_WEBHOOK_URL`**. Charge lines use the obligation label when present. Monthly / subscription charges (`charge_kind = monthly_period` or linked to a subscription/plan) fall back to the plan name, then **Monthly charge** — never **One-off charge**. Genuine one-off charges still use their description or **One-off charge**.
 
 **Auth:** `x-admin-key` (shared owner key or an `owner` staff key) **or** `x-cron-secret` (when `CRON_SECRET` is configured on the API).
 
@@ -1695,7 +1695,7 @@ Reads **`view_payer_payment_reminders`** (one outstanding charge per row; overdu
 
 ### `POST /api/admin/notifications/discord/daily-digest`
 
-Posts a **daily summary** to Discord: new **`marketing_leads`** in the last 24 hours, counts for payment reminders, plus the same overdue / due-soon list as the payment-reminders route.
+Posts a **daily summary** to Discord: new **`marketing_leads`** in the last 24 hours, counts for payment reminders, plus the same overdue / due-soon list as the payment-reminders route. The header and `summary.date` use the **America/New_York** calendar date (not UTC). Charge labels follow the payment-reminders rules (plan name or **Monthly charge** for subscription / `monthly_period` rows).
 
 **Auth:** `x-admin-key` (shared owner key or an `owner` staff key) **or** `x-cron-secret` (when `CRON_SECRET` is configured on the API).
 
@@ -2003,7 +2003,10 @@ staff-authenticated through the API; new views and RPC have no anon/authenticate
 database grants and views use invoker security.
 
 Both Discord reminder handlers now consume `view_payer_payment_reminders`, show
-payer, agreement label and charge ID, and format outstanding cents as dollars.
+payer, agreement or charge label and charge ID, and format outstanding cents as dollars.
+Monthly / subscription charges without an obligation label use the plan name or
+"Monthly charge"; one-off charges keep "One-off charge" (or an explicit description).
+The daily digest header date is America/New_York.
 Response envelopes are unchanged; counts now mean unpaid charges, not members.
 No notification was sent or schedule enabled in this change. Deploy this migration
 before the API: missing views fail closed without posting a partial reminder.
