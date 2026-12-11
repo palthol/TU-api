@@ -209,7 +209,7 @@ select is(
 select ok(
   not has_function_privilege(
     'anon',
-    'public.create_subscription_with_initial_payment(uuid,uuid,date,date,uuid,boolean,text,text,integer,text,timestamptz,text,text,boolean,text,text,date)',
+    'public.create_subscription_with_initial_payment(uuid,uuid,date,date,uuid,boolean,text,text,integer,text,timestamptz,text,text,boolean,text,text,date,smallint)',
     'execute'
   ),
   'anon cannot execute prepaid enrollment RPC'
@@ -217,7 +217,7 @@ select ok(
 select ok(
   not has_function_privilege(
     'authenticated',
-    'public.create_subscription_with_initial_payment(uuid,uuid,date,date,uuid,boolean,text,text,integer,text,timestamptz,text,text,boolean,text,text,date)',
+    'public.create_subscription_with_initial_payment(uuid,uuid,date,date,uuid,boolean,text,text,integer,text,timestamptz,text,text,boolean,text,text,date,smallint)',
     'execute'
   ),
   'authenticated cannot execute prepaid enrollment RPC'
@@ -225,7 +225,7 @@ select ok(
 select ok(
   has_function_privilege(
     'service_role',
-    'public.create_subscription_with_initial_payment(uuid,uuid,date,date,uuid,boolean,text,text,integer,text,timestamptz,text,text,boolean,text,text,date)',
+    'public.create_subscription_with_initial_payment(uuid,uuid,date,date,uuid,boolean,text,text,integer,text,timestamptz,text,text,boolean,text,text,date,smallint)',
     'execute'
   ),
   'service_role can execute prepaid enrollment RPC'

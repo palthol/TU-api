@@ -7,7 +7,7 @@ do $$ begin
     select source,row from migration_history_snapshot
     except
     (select 'subscriptions',
-            to_jsonb(s) - 'next_charge_date' - 'term_end' - 'billing_mode' - 'pending_plan_definition_id'
+            to_jsonb(s) - 'next_charge_date' - 'term_end' - 'billing_mode' - 'pending_plan_definition_id' - 'billing_day'
        from subscriptions s
      union all select 'charges',
             to_jsonb(c) - 'billing_obligation_id' - 'source' - 'period_start' - 'participant_id' - 'voided_at' - 'void_reason'
