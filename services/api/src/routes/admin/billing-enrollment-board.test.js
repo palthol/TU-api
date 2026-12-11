@@ -73,6 +73,8 @@ const subscriptions = [
     ends_at: null,
     created_at: '2020-01-01T00:00:00.000Z',
     plan_definition_id: PLAN_ID,
+    billing_day: 16,
+    next_charge_date: '2027-01-16',
     plan_definitions: { id: PLAN_ID, name: 'Basic Group Plan' },
   },
 ];
@@ -230,6 +232,8 @@ describe('GET /api/admin/billing/enrollment-board', () => {
           plan_name: 'Basic Group Plan',
           status: 'active',
           start_date: '2020-01-01',
+          billing_day: 16,
+          next_charge_date: '2027-01-16',
         },
       },
     ]);

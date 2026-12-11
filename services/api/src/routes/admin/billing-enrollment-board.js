@@ -13,7 +13,7 @@ const PARTICIPANT_COLUMNS =
   'id, full_name, is_placeholder, placeholder_reason, dob_is_placeholder, merged_into_participant_id';
 const MEMBERSHIP_COLUMNS = 'participant_id, account_id, created_at, accounts(id, primary_contact_name, status)';
 const SUBSCRIPTION_COLUMNS =
-  'id, participant_id, account_id, status, starts_at, ends_at, created_at, plan_definition_id, plan_definitions(id, name)';
+  'id, participant_id, account_id, status, starts_at, ends_at, created_at, billing_day, next_charge_date, plan_definition_id, plan_definitions(id, name)';
 
 function handler(supabase, run) {
   return async (req, res) => {
@@ -45,6 +45,8 @@ function publicSubscription(row) {
     plan_name: plan?.name ?? null,
     status: row.status,
     start_date: row.starts_at ?? null,
+    billing_day: row.billing_day ?? null,
+    next_charge_date: row.next_charge_date ?? null,
   };
 }
 

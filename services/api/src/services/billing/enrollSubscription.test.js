@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   enrollSubscription,
+  parseEnrollmentBillingDay,
   parseEnrollmentInitialPayment,
   parseEnrollmentNextChargeDate,
 } from './enrollSubscription.js';
@@ -62,6 +63,20 @@ describe('parseEnrollmentNextChargeDate', () => {
   });
 });
 
+describe('parseEnrollmentBillingDay', () => {
+  it('accepts 1..31 and rejects 0, 32, and non-integers', () => {
+    expect(parseEnrollmentBillingDay(1)).toEqual({ ok: true, value: 1 });
+    expect(parseEnrollmentBillingDay(16)).toEqual({ ok: true, value: 16 });
+    expect(parseEnrollmentBillingDay(31)).toEqual({ ok: true, value: 31 });
+    expect(parseEnrollmentBillingDay(undefined)).toEqual({ omitted: true });
+    expect(parseEnrollmentBillingDay(null)).toEqual({ omitted: true });
+    expect(parseEnrollmentBillingDay(0)).toEqual({ error: 'invalid_billing_day' });
+    expect(parseEnrollmentBillingDay(32)).toEqual({ error: 'invalid_billing_day' });
+    expect(parseEnrollmentBillingDay(16.5)).toEqual({ error: 'invalid_billing_day' });
+    expect(parseEnrollmentBillingDay('16')).toEqual({ error: 'invalid_billing_day' });
+  });
+});
+
 describe('enrollSubscription', () => {
   it('keeps the create_subscription RPC when prepaid fields are omitted', async () => {
     const supabase = {
@@ -87,5 +102,31 @@ describe('enrollSubscription', () => {
       expect.objectContaining({ p_create_initial_charge: false }),
     );
     expect(JSON.stringify(supabase.rpc.mock.calls)).not.toContain('create_subscription_with_initial_payment');
+  });
+
+  it('uses the prepaid helper when only billing_day is set', async () => {
+    const supabase = {
+      from: vi.fn(() => {
+        throw new Error('explicit create_initial_charge must not read the plan catalog');
+      }),
+      rpc: vi.fn(async () => ({
+        data: { subscription_id: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', billing_day: 29 },
+        error: null,
+      })),
+    };
+
+    const result = await enrollSubscription(supabase, {
+      participant_id: PARTICIPANT_ID,
+      plan_definition_id: PLAN_ID,
+      account_id: ACCOUNT_ID,
+      create_initial_charge: false,
+      billing_day: 29,
+    });
+
+    expect(result.error).toBeNull();
+    expect(supabase.rpc).toHaveBeenCalledWith(
+      'create_subscription_with_initial_payment',
+      expect.objectContaining({ p_billing_day: 29, p_next_charge_date: null }),
+    );
   });
 });

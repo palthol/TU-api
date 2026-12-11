@@ -31,6 +31,7 @@ export const ENROLLMENT_PAYMENT_METHODS = new Set([
  *   notes?: string | null,
  *   created_by?: string | null,
  *   next_charge_date?: string | null,
+ *   billing_day?: number | null,
  *   initial_payment?: {
  *     amount_cents: number,
  *     method: string,
@@ -55,6 +56,7 @@ export async function enrollSubscription(supabase, input) {
       ? input.created_by.trim()
       : 'admin_api';
   const nextChargeDate = input.next_charge_date || null;
+  const billingDay = Number.isInteger(input.billing_day) ? input.billing_day : null;
   const initialPayment = input.initial_payment || null;
 
   const billingService = new BillingService(supabase);
@@ -70,7 +72,8 @@ export async function enrollSubscription(supabase, input) {
     return { error, stage: 'plan_lookup', data: null, create_initial_charge: null };
   }
 
-  const usePrepaidRpc = Boolean(initialPayment) || Boolean(nextChargeDate);
+  const usePrepaidRpc =
+    Boolean(initialPayment) || Boolean(nextChargeDate) || billingDay != null;
   const rpcName = usePrepaidRpc ? 'create_subscription_with_initial_payment' : 'create_subscription';
   const rpcArgs = {
     p_participant_id: participantId,
@@ -85,6 +88,7 @@ export async function enrollSubscription(supabase, input) {
 
   if (usePrepaidRpc) {
     rpcArgs.p_next_charge_date = nextChargeDate;
+    rpcArgs.p_billing_day = billingDay;
     if (initialPayment) {
       rpcArgs.p_amount_cents = initialPayment.amount_cents;
       rpcArgs.p_method = initialPayment.method;
@@ -208,4 +212,18 @@ export function parseEnrollmentNextChargeDate(value) {
   const parsed = parseIsoDate(value);
   if (!parsed) return { error: 'invalid_next_charge_date' };
   return { ok: true, value: parsed };
+}
+
+/**
+ * Optional anniversary day of month. Omitted / null leaves calendar-month billing.
+ *
+ * @param {unknown} value
+ * @returns {{ omitted: true } | { error: 'invalid_billing_day' } | { ok: true, value: number }}
+ */
+export function parseEnrollmentBillingDay(value) {
+  if (value === undefined || value === null || value === '') return { omitted: true };
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 1 || value > 31) {
+    return { error: 'invalid_billing_day' };
+  }
+  return { ok: true, value };
 }

@@ -229,6 +229,7 @@ describe('POST /api/admin/billing/subscriptions', () => {
       initial_charge_id: null,
       automatic_billing_starts_at: '2026-11-01',
       next_charge_date: '2026-11-01',
+      billing_day: null,
     });
     expect(supabase.rpc).toHaveBeenCalledWith('create_subscription', {
       p_participant_id: PARTICIPANT_ID,
@@ -319,6 +320,7 @@ describe('POST /api/admin/billing/subscriptions', () => {
       initial_charge_id: chargeId,
       automatic_billing_starts_at: '2026-02-10',
       next_charge_date: '2026-02-10',
+      billing_day: null,
       payment_id: paymentId,
       receipt_id: receiptId,
     });
@@ -333,6 +335,7 @@ describe('POST /api/admin/billing/subscriptions', () => {
       p_notes: null,
       p_created_by: 'admin_api',
       p_next_charge_date: '2026-02-10',
+      p_billing_day: null,
       p_amount_cents: 10000,
       p_method: 'card',
       p_paid_at: '2026-01-10T15:30:00.000Z',
@@ -356,6 +359,10 @@ describe('POST /api/admin/billing/subscriptions', () => {
       [{ ...validBody, initial_payment: { amount_cents: 10000, method: 'card', paid_at: 20260110 } }, 'invalid_paid_at'],
       [{ ...validBody, next_charge_date: '2026-13-40' }, 'invalid_next_charge_date'],
       [{ ...validBody, next_charge_date: 'January 10' }, 'invalid_next_charge_date'],
+      [{ ...validBody, billing_day: 0 }, 'invalid_billing_day'],
+      [{ ...validBody, billing_day: 32 }, 'invalid_billing_day'],
+      [{ ...validBody, billing_day: 16.5 }, 'invalid_billing_day'],
+      [{ ...validBody, billing_day: '16' }, 'invalid_billing_day'],
       [
         {
           ...validBody,
@@ -381,6 +388,185 @@ describe('POST /api/admin/billing/subscriptions', () => {
     }
 
     expect(supabase.rpc).not.toHaveBeenCalled();
+  });
+
+  it('stores billing_day on enrollment and uses the prepaid helper RPC', async () => {
+    const supabase = createSupabase({
+      rpcResult: {
+        data: {
+          subscription_id: SUBSCRIPTION_ID,
+          account_id: ACCOUNT_ID,
+          participant_id: PARTICIPANT_ID,
+          plan_definition_id: PLAN_ID,
+          initial_charge_id: null,
+          automatic_billing_starts_at: '2027-01-16',
+          next_charge_date: '2027-01-16',
+          billing_day: 16,
+        },
+        error: null,
+      },
+    });
+
+    const res = await auth(
+      request(createApp(supabase))
+        .post('/api/admin/billing/subscriptions')
+        .send({
+          ...validBody,
+          starts_at: '2026-12-16',
+          create_initial_charge: false,
+          billing_day: 16,
+        }),
+    );
+
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({
+      ok: true,
+      subscription_id: SUBSCRIPTION_ID,
+      account_id: ACCOUNT_ID,
+      participant_id: PARTICIPANT_ID,
+      plan_definition_id: PLAN_ID,
+      initial_charge_id: null,
+      automatic_billing_starts_at: '2027-01-16',
+      next_charge_date: '2027-01-16',
+      billing_day: 16,
+    });
+    expect(supabase.rpc).toHaveBeenCalledWith(
+      'create_subscription_with_initial_payment',
+      expect.objectContaining({
+        p_billing_day: 16,
+        p_next_charge_date: null,
+        p_starts_at: '2026-12-16',
+        p_create_initial_charge: false,
+      }),
+    );
+  });
+});
+
+describe('PATCH /api/admin/billing/subscriptions/:id', () => {
+  let previousAdminKey;
+
+  beforeEach(() => {
+    previousAdminKey = process.env.ADMIN_API_KEY;
+    process.env.ADMIN_API_KEY = ADMIN_KEY;
+  });
+
+  afterEach(() => {
+    if (previousAdminKey === undefined) delete process.env.ADMIN_API_KEY;
+    else process.env.ADMIN_API_KEY = previousAdminKey;
+  });
+
+  function createPatchSupabase({ row, error = null } = {}) {
+    const builder = {
+      update: vi.fn(() => builder),
+      eq: vi.fn(() => builder),
+      select: vi.fn(() => builder),
+      maybeSingle: vi.fn(async () => ({ data: row ?? null, error })),
+    };
+    return {
+      from: vi.fn((table) => {
+        if (table !== 'subscriptions') throw new Error(`unexpected table query: ${table}`);
+        return builder;
+      }),
+      rpc: vi.fn(),
+      builder,
+    };
+  }
+
+  it('updates billing_day and next_charge_date on an existing subscription', async () => {
+    const supabase = createPatchSupabase({
+      row: {
+        id: SUBSCRIPTION_ID,
+        account_id: ACCOUNT_ID,
+        participant_id: PARTICIPANT_ID,
+        plan_definition_id: PLAN_ID,
+        status: 'active',
+        billing_day: 16,
+        next_charge_date: '2027-01-16',
+        automatic_billing_starts_at: '2027-01-16',
+      },
+    });
+    const res = await auth(
+      request(createApp(supabase))
+        .patch(`/api/admin/billing/subscriptions/${SUBSCRIPTION_ID}`)
+        .send({ billing_day: 16, next_charge_date: '2027-01-16' }),
+    );
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({
+      ok: true,
+      subscription_id: SUBSCRIPTION_ID,
+      account_id: ACCOUNT_ID,
+      participant_id: PARTICIPANT_ID,
+      plan_definition_id: PLAN_ID,
+      status: 'active',
+      billing_day: 16,
+      next_charge_date: '2027-01-16',
+      automatic_billing_starts_at: '2027-01-16',
+    });
+    expect(supabase.from).toHaveBeenCalledWith('subscriptions');
+    expect(supabase.builder.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        billing_day: 16,
+        next_charge_date: '2027-01-16',
+        automatic_billing_starts_at: '2027-01-16',
+      }),
+    );
+    expect(supabase.rpc).not.toHaveBeenCalled();
+  });
+
+  it('clears billing_day back to calendar-month billing', async () => {
+    const supabase = createPatchSupabase({
+      row: {
+        id: SUBSCRIPTION_ID,
+        account_id: ACCOUNT_ID,
+        participant_id: PARTICIPANT_ID,
+        plan_definition_id: PLAN_ID,
+        status: 'active',
+        billing_day: null,
+        next_charge_date: '2027-02-01',
+        automatic_billing_starts_at: '2027-02-01',
+      },
+    });
+    const res = await auth(
+      request(createApp(supabase))
+        .patch(`/api/admin/billing/subscriptions/${SUBSCRIPTION_ID}`)
+        .send({ billing_day: null }),
+    );
+    expect(res.status).toBe(200);
+    expect(res.body.billing_day).toBeNull();
+    expect(supabase.builder.update).toHaveBeenCalledWith(
+      expect.objectContaining({ billing_day: null }),
+    );
+  });
+
+  it('rejects invalid billing_day values', async () => {
+    const supabase = createPatchSupabase();
+    const app = createApp(supabase);
+    const cases = [
+      [{ billing_day: 0 }, 'invalid_billing_day'],
+      [{ billing_day: 32 }, 'invalid_billing_day'],
+      [{ billing_day: 15.2 }, 'invalid_billing_day'],
+      [{ billing_day: '31' }, 'invalid_billing_day'],
+      [{}, 'no_updates'],
+    ];
+    for (const [body, error] of cases) {
+      const res = await auth(
+        request(app).patch(`/api/admin/billing/subscriptions/${SUBSCRIPTION_ID}`).send(body),
+      );
+      expect(res.status, error).toBe(400);
+      expect(res.body, error).toEqual({ ok: false, error });
+    }
+    expect(supabase.from).not.toHaveBeenCalled();
+  });
+
+  it('returns 404 when the subscription is missing', async () => {
+    const supabase = createPatchSupabase({ row: null });
+    const res = await auth(
+      request(createApp(supabase))
+        .patch(`/api/admin/billing/subscriptions/${SUBSCRIPTION_ID}`)
+        .send({ billing_day: 29 }),
+    );
+    expect(res.status).toBe(404);
+    expect(res.body).toEqual({ ok: false, error: 'subscription_not_found' });
   });
 });
 

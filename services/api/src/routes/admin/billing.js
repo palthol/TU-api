@@ -8,13 +8,14 @@
 import { parseIsoDate, parsePagination, parseUuid } from '../../lib/adminRequestValidation.js';
 import { mapDatabaseError, sendDatabaseError } from '../../lib/exposeSupabaseError.js';
 import { registerBillingEnrollmentBoardRoutes } from './billing-enrollment-board.js';
-import { registerBillingLedgerRoutes } from './billing-ledger.js';
+import { isMissingColumnError, registerBillingLedgerRoutes } from './billing-ledger.js';
 import { registerBillingObligationRoutes } from './billing-obligations.js';
 import { registerBillingPlanRoutes } from './billing-plans.js';
 
 import { BillingService } from '../../services/billing/BillingService.js';
 import {
   enrollSubscription,
+  parseEnrollmentBillingDay,
   parseEnrollmentInitialPayment,
   parseEnrollmentNextChargeDate,
 } from '../../services/billing/enrollSubscription.js';
@@ -298,6 +299,7 @@ export function registerAdminBillingRoutes(router, { supabase }) {
         notes,
         created_by,
         next_charge_date,
+        billing_day,
       } = req.body || {};
 
       if (!participant_id || typeof participant_id !== 'string') {
@@ -342,6 +344,11 @@ export function registerAdminBillingRoutes(router, { supabase }) {
         return res.status(400).json({ ok: false, error: nextChargeDate.error });
       }
 
+      const billingDay = parseEnrollmentBillingDay(billing_day);
+      if (billingDay.error) {
+        return res.status(400).json({ ok: false, error: billingDay.error });
+      }
+
       const enrolled = await enrollSubscription(supabase, {
         participant_id: participant_id.trim(),
         plan_definition_id: planDefinitionId,
@@ -352,6 +359,7 @@ export function registerAdminBillingRoutes(router, { supabase }) {
         notes: notes || null,
         created_by: typeof created_by === 'string' && created_by.trim() ? created_by.trim() : 'admin_api',
         next_charge_date: nextChargeDate.ok ? nextChargeDate.value : null,
+        billing_day: billingDay.ok ? billingDay.value : null,
         initial_payment: initialPayment.ok ? initialPayment.value : null,
       });
       if (enrolled.error) {
@@ -370,12 +378,91 @@ export function registerAdminBillingRoutes(router, { supabase }) {
         initial_charge_id: result.initial_charge_id ?? null,
         automatic_billing_starts_at: result.automatic_billing_starts_at ?? null,
         next_charge_date: result.next_charge_date ?? null,
+        billing_day: result.billing_day ?? (billingDay.ok ? billingDay.value : null),
       };
       if (initialPayment.ok) {
         payload.payment_id = result.payment_id ?? null;
         payload.receipt_id = result.receipt_id ?? null;
       }
       return res.json(payload);
+    } catch (e) {
+      console.error(e);
+      return res.status(500).json({ ok: false, error: 'server_error' });
+    }
+  });
+
+  router.patch('/billing/subscriptions/:id', async (req, res) => {
+    try {
+      if (!supabase) return res.status(500).json({ ok: false, error: 'supabase_not_configured' });
+      const subscriptionId = parseUuid(req.params.id);
+      if (!subscriptionId) {
+        return res.status(400).json({ ok: false, error: 'invalid_subscription_id' });
+      }
+
+      const body = req.body && typeof req.body === 'object' ? req.body : {};
+      const patch = {};
+
+      if (Object.prototype.hasOwnProperty.call(body, 'billing_day')) {
+        if (body.billing_day === null) {
+          patch.billing_day = null;
+        } else {
+          const billingDay = parseEnrollmentBillingDay(body.billing_day);
+          if (billingDay.error || billingDay.omitted) {
+            return res.status(400).json({ ok: false, error: 'invalid_billing_day' });
+          }
+          patch.billing_day = billingDay.value;
+        }
+      }
+
+      if (Object.prototype.hasOwnProperty.call(body, 'next_charge_date')) {
+        if (body.next_charge_date === null) {
+          patch.next_charge_date = null;
+          patch.automatic_billing_starts_at = null;
+        } else {
+          const nextChargeDate = parseEnrollmentNextChargeDate(body.next_charge_date);
+          if (nextChargeDate.error || nextChargeDate.omitted) {
+            return res.status(400).json({ ok: false, error: 'invalid_next_charge_date' });
+          }
+          patch.next_charge_date = nextChargeDate.value;
+          patch.automatic_billing_starts_at = nextChargeDate.value;
+        }
+      }
+
+      if (!Object.keys(patch).length) {
+        return res.status(400).json({ ok: false, error: 'no_updates' });
+      }
+
+      patch.updated_at = new Date().toISOString();
+
+      const { data, error } = await supabase
+        .from('subscriptions')
+        .update(patch)
+        .eq('id', subscriptionId)
+        .select(
+          'id, account_id, participant_id, plan_definition_id, status, billing_day, next_charge_date, automatic_billing_starts_at',
+        )
+        .maybeSingle();
+      if (error) {
+        if (isMissingColumnError(error, 'billing_day')) {
+          return res.status(503).json({ ok: false, error: 'subscription_schema_unavailable' });
+        }
+        return sendDatabaseError(res, error, { context: 'billing.subscriptions.patch' });
+      }
+      if (!data) {
+        return res.status(404).json({ ok: false, error: 'subscription_not_found' });
+      }
+
+      return res.json({
+        ok: true,
+        subscription_id: data.id,
+        account_id: data.account_id ?? null,
+        participant_id: data.participant_id ?? null,
+        plan_definition_id: data.plan_definition_id ?? null,
+        status: data.status ?? null,
+        billing_day: data.billing_day ?? null,
+        next_charge_date: data.next_charge_date ?? null,
+        automatic_billing_starts_at: data.automatic_billing_starts_at ?? null,
+      });
     } catch (e) {
       console.error(e);
       return res.status(500).json({ ok: false, error: 'server_error' });

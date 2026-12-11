@@ -60,6 +60,8 @@ describe('staffAuth helpers', () => {
     expect(roleAllowsRequest('finance', 'POST', '/participants/placeholders')).toBe(false);
     expect(roleAllowsRequest('front_desk', 'POST', '/billing/subscriptions')).toBe(true);
     expect(roleAllowsRequest('finance', 'POST', '/billing/subscriptions')).toBe(true);
+    expect(roleAllowsRequest('front_desk', 'PATCH', '/billing/subscriptions/abc')).toBe(true);
+    expect(roleAllowsRequest('finance', 'PATCH', '/billing/subscriptions/abc')).toBe(true);
     expect(roleAllowsRequest('front_desk', 'POST', '/billing/subscription-plan-change')).toBe(true);
     expect(roleAllowsRequest('finance', 'POST', '/billing/subscription-plan-change')).toBe(true);
     expect(roleAllowsRequest('front_desk', 'POST', '/billing/subscription-upgrade')).toBe(false);
