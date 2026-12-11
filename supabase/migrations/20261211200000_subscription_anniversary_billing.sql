@@ -12,11 +12,11 @@
 -- Rollback (do not ship as a follow-up without operator approval):
 --   drop function if exists public.create_subscription_with_initial_payment(
 --     uuid, uuid, date, date, uuid, boolean, text, text,
---     integer, text, timestamptz, text, text, boolean, text, text, date, smallint
+--     integer, text, timestamptz, text, text, boolean, text, text, date, integer
 --   );
 --   -- restore the 17-arg prepaid helper from 20261211184500
 --   -- restore generate_subscription_charges_as_of from 20261201234420
---   drop function if exists private.subscription_anniversary_in_month(smallint, date);
+--   drop function if exists private.subscription_anniversary_in_month(integer, date);
 --   alter table public.subscriptions drop constraint if exists check_subscription_billing_day;
 --   alter table public.subscriptions drop column if exists billing_day;
 
@@ -47,10 +47,13 @@ end $$;
 -- ---------------------------------------------------------------------------
 -- Anniversary helper: clamp billing_day into p_month independently of the
 -- previous period's clamped date (Jan 29 → Feb 28 → Mar 29 in a common year).
+-- integer (not smallint) so literal 16 matches without a cast.
 -- ---------------------------------------------------------------------------
 
+drop function if exists private.subscription_anniversary_in_month(smallint, date);
+
 create or replace function private.subscription_anniversary_in_month(
-  p_billing_day smallint,
+  p_billing_day integer,
   p_month date
 )
 returns date
@@ -70,13 +73,13 @@ as $$
       );
 $$;
 
-comment on function private.subscription_anniversary_in_month(smallint, date) is
+comment on function private.subscription_anniversary_in_month(integer, date) is
   'Date in p_month whose day is LEAST(billing_day, last day of that month). Used by anniversary subscription billing.';
 
-revoke all on function private.subscription_anniversary_in_month(smallint, date) from public;
-revoke all on function private.subscription_anniversary_in_month(smallint, date) from anon;
-revoke all on function private.subscription_anniversary_in_month(smallint, date) from authenticated;
-grant execute on function private.subscription_anniversary_in_month(smallint, date) to service_role;
+revoke all on function private.subscription_anniversary_in_month(integer, date) from public;
+revoke all on function private.subscription_anniversary_in_month(integer, date) from anon;
+revoke all on function private.subscription_anniversary_in_month(integer, date) from authenticated;
+grant execute on function private.subscription_anniversary_in_month(integer, date) to service_role;
 
 -- ---------------------------------------------------------------------------
 -- Generator: calendar-month when billing_day is null; anniversary otherwise.
@@ -330,9 +333,15 @@ grant execute on function private.generate_subscription_charges_as_of(date, bool
 -- Prepaid / billing-anchor enrollment: optional p_billing_day
 -- ---------------------------------------------------------------------------
 
+drop function if exists private.subscription_anniversary_in_month(smallint, date);
+
 drop function if exists public.create_subscription_with_initial_payment(
   uuid, uuid, date, date, uuid, boolean, text, text,
   integer, text, timestamptz, text, text, boolean, text, text, date
+);
+drop function if exists public.create_subscription_with_initial_payment(
+  uuid, uuid, date, date, uuid, boolean, text, text,
+  integer, text, timestamptz, text, text, boolean, text, text, date, smallint
 );
 
 create or replace function public.create_subscription_with_initial_payment(
@@ -353,7 +362,7 @@ create or replace function public.create_subscription_with_initial_payment(
   p_issued_by text default null,
   p_idempotency_key text default null,
   p_next_charge_date date default null,
-  p_billing_day smallint default null
+  p_billing_day integer default null
 )
 returns jsonb
 language plpgsql
@@ -575,23 +584,23 @@ $$;
 
 comment on function public.create_subscription_with_initial_payment(
   uuid, uuid, date, date, uuid, boolean, text, text,
-  integer, text, timestamptz, text, text, boolean, text, text, date, smallint
+  integer, text, timestamptz, text, text, boolean, text, text, date, integer
 ) is
   'Atomic enrollment with optional prepaid payment, optional next_charge_date, and optional billing_day anniversary. Service-role only. Existing create_subscription remains the no-payment calendar-month path.';
 
 revoke all on function public.create_subscription_with_initial_payment(
   uuid, uuid, date, date, uuid, boolean, text, text,
-  integer, text, timestamptz, text, text, boolean, text, text, date, smallint
+  integer, text, timestamptz, text, text, boolean, text, text, date, integer
 ) from public;
 revoke all on function public.create_subscription_with_initial_payment(
   uuid, uuid, date, date, uuid, boolean, text, text,
-  integer, text, timestamptz, text, text, boolean, text, text, date, smallint
+  integer, text, timestamptz, text, text, boolean, text, text, date, integer
 ) from anon;
 revoke all on function public.create_subscription_with_initial_payment(
   uuid, uuid, date, date, uuid, boolean, text, text,
-  integer, text, timestamptz, text, text, boolean, text, text, date, smallint
+  integer, text, timestamptz, text, text, boolean, text, text, date, integer
 ) from authenticated;
 grant execute on function public.create_subscription_with_initial_payment(
   uuid, uuid, date, date, uuid, boolean, text, text,
-  integer, text, timestamptz, text, text, boolean, text, text, date, smallint
+  integer, text, timestamptz, text, text, boolean, text, text, date, integer
 ) to service_role;
