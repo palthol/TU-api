@@ -84,7 +84,10 @@ const waivers = [{ participant_id: RILEY_ID }, { participant_id: JORDAN_ID }];
 function thenableQuery(run) {
   const state = { filters: [], ilike: null };
   const q = {
-    select: vi.fn(() => q),
+    select: vi.fn((columns) => {
+      q.selectColumns = columns;
+      return q;
+    }),
     is: vi.fn((col, val) => {
       state.filters.push({ op: 'is', col, val });
       return q;
@@ -119,9 +122,10 @@ function staffFor(role) {
 }
 
 function setup({ role = 'finance' } = {}) {
+  const queries = [];
   const db = {
-    from: vi.fn((table) =>
-      thenableQuery((state) => {
+    from: vi.fn((table) => {
+      const q = thenableQuery((state) => {
         if (table === 'participants') {
           let rows = people.filter((row) => row.merged_into_participant_id == null);
           if (state.ilike?.col === 'full_name') {
@@ -136,8 +140,10 @@ function setup({ role = 'finance' } = {}) {
         if (table === 'subscriptions') return { data: subscriptions, error: null };
         if (table === 'waivers') return { data: waivers, error: null };
         return { data: [], error: null };
-      }),
-    ),
+      });
+      queries.push({ table, q });
+      return q;
+    }),
     rpc: vi.fn(),
   };
   const app = express();
@@ -150,7 +156,7 @@ function setup({ role = 'finance' } = {}) {
   );
   registerAdminBillingRoutes(router, { supabase: db });
   app.use('/api/admin', router);
-  return { app, db };
+  return { app, db, queries };
 }
 
 describe('GET /api/admin/billing/enrollment-board', () => {
@@ -274,6 +280,23 @@ describe('GET /api/admin/billing/enrollment-board', () => {
     });
     expect(search.body.rows).toHaveLength(1);
     expect(search.body.rows[0].participant_id).toBe(CASEY_ID);
+  });
+
+  it('embeds current plan_definitions via subscriptions_plan_definition_id_fkey (PGRST201)', async () => {
+    const { app, queries } = setup({ role: 'finance' });
+    const res = await request(app)
+      .get('/api/admin/billing/enrollment-board')
+      .set('x-admin-key', PERSONAL_KEY);
+    expect(res.status).toBe(200);
+    const sub = queries.find((item) => item.table === 'subscriptions');
+    expect(sub).toBeTruthy();
+    const selectArg = sub.q.select.mock.calls[0][0];
+    expect(selectArg).toContain('plan_definitions!subscriptions_plan_definition_id_fkey(');
+    expect(selectArg).not.toMatch(/plan_definitions\(/);
+    expect(res.body.rows.find((row) => row.participant_id === RILEY_ID).subscription).toMatchObject({
+      plan_id: PLAN_ID,
+      plan_name: 'Basic Group Plan',
+    });
   });
 
   it('rejects invalid status and short q', async () => {

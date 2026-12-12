@@ -145,7 +145,7 @@ export async function attachPlanNames(supabase, rows) {
   try {
     const { data, error } = await supabase
       .from('subscriptions')
-      .select('id, plan_definitions(name)')
+      .select('id, plan_definitions!subscriptions_plan_definition_id_fkey(name)')
       .in('id', ids);
     if (error || !Array.isArray(data)) return list;
     const names = new Map();
