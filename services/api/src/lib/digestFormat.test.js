@@ -140,15 +140,14 @@ describe('formatDigestHeaderDate / buildDailyDigest', () => {
 
 describe('attachPlanNames', () => {
   it('copies plan names from subscriptions onto synthetic reminder rows', async () => {
-    const supabase = {
-      from: vi.fn(() => ({
-        select: vi.fn(() => ({
-          in: vi.fn(async () => ({
-            data: [{ id: SUB_ID, plan_definitions: { name: SYNTHETIC_PLAN } }],
-            error: null,
-          })),
-        })),
+    const select = vi.fn(() => ({
+      in: vi.fn(async () => ({
+        data: [{ id: SUB_ID, plan_definitions: { name: SYNTHETIC_PLAN } }],
+        error: null,
       })),
+    }));
+    const supabase = {
+      from: vi.fn(() => ({ select })),
     };
     const rows = [
       {
@@ -160,6 +159,11 @@ describe('attachPlanNames', () => {
     const enriched = await attachPlanNames(supabase, rows);
     expect(enriched[0].plan_name).toBe(SYNTHETIC_PLAN);
     expect(formatChargeLabel(enriched[0])).toBe(SYNTHETIC_PLAN);
+    expect(supabase.from).toHaveBeenCalledWith('subscriptions');
+    expect(select).toHaveBeenCalledWith(
+      expect.stringContaining('plan_definitions!subscriptions_plan_definition_id_fkey('),
+    );
+    expect(select.mock.calls[0][0]).not.toMatch(/plan_definitions\(/);
   });
 
   it('leaves rows unchanged when the lookup fails', async () => {

@@ -4,7 +4,7 @@ import { nyCalendarDate } from '../../lib/gymTime.js';
 import { isCurrentlyEffective } from '../../lib/subscriptionCurrent.js';
 
 const PLAN_COLUMNS = 'id, name, plan_category, billing_cadence, price_cents, is_active';
-const CURRENT_SUBSCRIPTION_COLUMNS = `id, account_id, participant_id, status, starts_at, ends_at, created_at, billing_day, next_charge_date, plan_definitions(${PLAN_COLUMNS})`;
+const CURRENT_SUBSCRIPTION_COLUMNS = `id, account_id, participant_id, status, starts_at, ends_at, created_at, billing_day, next_charge_date, plan_definitions!subscriptions_plan_definition_id_fkey(${PLAN_COLUMNS})`;
 
 function handler(supabase, run) {
   return async (req, res) => {

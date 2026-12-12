@@ -7,6 +7,7 @@ import {
   parseBackfillArgs,
   parseCsv,
   parseExportArgs,
+  loadBackfillSnapshot,
   runBackfill,
   runExport,
   stringifyCsv,
@@ -162,13 +163,18 @@ function createMemorySupabase({
     };
   });
 
+  const selects = [];
   return {
     tables,
     rpc,
+    selects,
     from(table) {
       const state = { eq: {}, in: null };
       const builder = {
-        select: () => builder,
+        select: (columns) => {
+          selects.push({ table, columns });
+          return builder;
+        },
         eq: (column, value) => {
           state.eq[column] = value;
           return builder;
@@ -282,6 +288,17 @@ describe('roster export', () => {
     expect(exported.plansText).toContain('Basic Group Plan');
     expect(exported.plansText).not.toContain('Retired Drop-In');
     expect(formatPlansStdout(PLANS)).toContain('id=' + PLAN_GROUP_100);
+  });
+
+  it('embeds current plan_definitions via subscriptions_plan_definition_id_fkey (PGRST201)', async () => {
+    const db = liveDb();
+    const loaded = await loadBackfillSnapshot(db, { today: TODAY });
+    const subSelect = db.selects.find((item) => item.table === 'subscriptions');
+    expect(subSelect).toBeTruthy();
+    expect(subSelect.columns).toContain('plan_definitions!subscriptions_plan_definition_id_fkey(');
+    expect(subSelect.columns).not.toMatch(/plan_definitions\(/);
+    expect(loaded.subscriptions).toHaveLength(1);
+    expect(loaded.subscriptions[0].plan_definitions.name).toBe('Private Basic Plan');
   });
 });
 
