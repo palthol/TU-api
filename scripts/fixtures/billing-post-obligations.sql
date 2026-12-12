@@ -6,8 +6,12 @@ do $$ begin
   if exists (
     select source,row from migration_history_snapshot
     except
-    (select 'subscriptions',to_jsonb(s) from subscriptions s
-     union all select 'charges',to_jsonb(c)-'billing_obligation_id' from charges c
+    (select 'subscriptions',
+            to_jsonb(s) - 'next_charge_date' - 'term_end' - 'billing_mode' - 'pending_plan_definition_id' - 'billing_day'
+       from subscriptions s
+     union all select 'charges',
+            to_jsonb(c) - 'billing_obligation_id' - 'source' - 'period_start' - 'participant_id' - 'voided_at' - 'void_reason'
+       from charges c
      union all select 'payments',to_jsonb(p) from payments p
      union all select 'allocations',to_jsonb(a) from payment_allocations a)
   ) then raise exception 'historical billing data changed during migration'; end if;

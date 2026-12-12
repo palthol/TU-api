@@ -109,6 +109,9 @@ What the numbered files do:
 - **20260921185003** — V1 subscription charge-generation safety and `automatic_billing_starts_at` (applied)
 - **20260921221500** — monthly-period uniqueness scope and per-class conversion billing baseline (applied)
 - **20261124120000** — placeholder participants + `create_placeholder_participant` (in-repo; do not apply to production from that change)
+- **20261211184500** — `create_subscription_with_initial_payment` prepaid enrollment helper (in-repo; do not apply to production from this change)
+- **20261211191000** — formal invoice `sent` status + `sent_at` (in-repo; do not apply to production from this change)
+- **20261211200000** — `subscriptions.billing_day` anniversary billing for `generate_subscription_charges` (in-repo; do not apply to production from this change)
 
 ### 2.4 Make yourself admin
 
@@ -202,8 +205,8 @@ Preferred operator path is the **admin API** ([admin-api.md](./admin-api.md)): s
 - **Plans** — Insert into `plan_definitions` (name, plan_category, billing_cadence, price_cents, etc.). Then add rows to `plan_entitlements` (e.g. group sessions or private minutes, limit_type, quantity, reset_rule like `calendar_week`).
 - **Accounts** — One row per payer (family or individual). Optionally set primary_contact_*, notes.
 - **Linking participants to accounts** — Insert into `account_members` (account_id, participant_id, role: member | payer | guardian).
-- **Subscriptions** — Prefer `POST /api/admin/billing/subscriptions`. Omit `create_initial_charge` to create the initial charge automatically for a paid monthly plan; free/non-monthly plans do not receive one. An explicit `false` skips the entire current billing period and persists `automatic_billing_starts_at` for the next period, so the daily generator cannot recreate the suppressed charge. Already-enrolled people return `409 overlapping_active_subscription`. `plan_id` and `start_date` are accepted as aliases. To enroll today’s monthly payers from a reviewed CSV, use the dry-run CLI in [subscription-backfill.md](./subscription-backfill.md) (no charges or obligations).
-- **Charges** — Either insert manually, call `POST /api/admin/billing/generate-monthly-charges`, or run `select * from generate_monthly_charges();` (see section 5.2).
+- **Subscriptions** — Prefer `POST /api/admin/billing/subscriptions`. Omit `create_initial_charge` to create the initial charge automatically for a paid monthly plan; free/non-monthly plans do not receive one. An explicit `false` skips the entire current billing period and persists `next_charge_date` / `automatic_billing_starts_at` for the next period, so the daily generator cannot recreate the suppressed charge. To enroll someone who already paid the first period, send optional `initial_payment` / `prepaid` (`amount_cents`, `method`, optional `paid_at` / `reference` / `notes`) and optional `next_charge_date` when their cycle is not the 1st; that path needs in-repo migration `20261211184500` and does not leave the first charge overdue. Optional `billing_day` (1–31) stores an anniversary anchor (`20261211200000`, in-repo); omit it to keep calendar-month billing. `PATCH /api/admin/billing/subscriptions/:id` can set `billing_day` / `next_charge_date` later. Already-enrolled people return `409 overlapping_active_subscription`. `plan_id` and `start_date` are accepted as aliases. To change an existing active plan **without charging**, use `POST /api/admin/billing/subscription-plan-change` (owner/finance/front_desk; in-repo RPC `change_subscription_plan_no_charge`, not applied to production until approved). The new plan takes effect at the **next billing date**; the current paid period is unchanged. Do not use `POST /billing/subscription-upgrade` for that — it creates a prorated charge. To enroll today’s monthly payers from a reviewed CSV, use the dry-run CLI in [subscription-backfill.md](./subscription-backfill.md) (no charges or obligations).
+- **Charges** — Recurring plan charges: `POST /api/admin/billing/generate-subscription-charges` with `{ "dry_run": true }` first (owner/finance; in-repo, not applied to production). Obligation-era `POST /api/admin/billing/generate-monthly-charges` still exists. See section 5.2.
 - **Payments** — Insert into `payments` (account_id, amount_cents, method, etc.). Then insert into `payment_allocations` (payment_id, charge_id, amount_cents). Mark charges as paid when fully covered (update `charges.status` to `'paid'`).
 - **Sessions** — Insert into `sessions` (starts_at, ends_at, optional schedule_template_id, session_label).
 - **Attendance** — Insert into `attendance_records` (session_id, participant_id, status: present | no_show | cancelled). “Present” consumes group session entitlements.
@@ -226,17 +229,23 @@ Preferred operator path is the **admin API** ([admin-api.md](./admin-api.md)): s
 
 ### 5.2 Monthly charge generation
 
-For **monthly** subscriptions, charges can be generated in bulk:
+Plan-based recurrence (in-repo, **not applied to production**; migrations `20261201234420` / `20261201234424`):
 
-- **HTTP (supported):** `POST /api/admin/billing/generate-monthly-charges`  
-  Auth matches Discord cron: header `x-admin-key` **or** `x-cron-secret` when `CRON_SECRET` is set. Success is `{ "ok": true, "created": N }`. The API logs the created count. No request body.
+- **Dry-run:** `POST /api/admin/billing/generate-subscription-charges` with `{ "dry_run": true }` (owner/finance `x-admin-key`).
+- **Apply:** same route with `{ "dry_run": false }` or an empty body.
+- **SQL:** `select * from generate_subscription_charges(true);` then `(false)`.
+
+Each due active subscription with `next_charge_date` ≤ America/New_York today gets one `monthly_period` charge at the plan price (`charges.source = 'subscription'`). `billing_day` null keeps calendar-month ends; a set day uses anniversary clamp. Contract `term_end` and `billing_mode = 'upfront'` stop recurrence. Idempotent. A `pg_cron` job is installed only when the extension exists.
+
+Obligation-era generator (still present):
+
+- **HTTP:** `POST /api/admin/billing/generate-monthly-charges`. Auth matches Discord cron: header `x-admin-key` **or** `x-cron-secret` when `CRON_SECRET` is set. Success is `{ "ok": true, "created": N }`. The API logs the created count. No request body.
 - **SQL Editor** (service_role):  
   `select * from generate_monthly_charges();`
 
-The function only creates charges for active, paid
-`billing_cadence = 'monthly'` subscriptions. A unique database invariant permits
-at most one non-void `monthly_period` charge for a subscription and coverage
-start. Per-class charges and prorated upgrade deltas are separate charge kinds
+The subscription generator only bills active monthly-mode paid
+`billing_cadence` in (`monthly`, `contract`) subscriptions. A unique database invariant permits
+at most one charge for a subscription and `period_start`. Per-class charges and prorated upgrade deltas omit `period_start`
 and may share that date. A second generator run for the same period returns
 `created: 0`.
 

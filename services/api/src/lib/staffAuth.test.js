@@ -34,6 +34,7 @@ describe('staffAuth helpers', () => {
     expect(roleAllowsRequest('finance', 'POST', '/billing/payment-refunds')).toBe(true);
     expect(roleAllowsRequest('finance', 'POST', '/billing/record-payment')).toBe(true);
     expect(roleAllowsRequest('finance', 'POST', '/billing/generate-monthly-charges')).toBe(true);
+    expect(roleAllowsRequest('finance', 'POST', '/billing/generate-subscription-charges')).toBe(true);
     expect(roleAllowsRequest('finance', 'POST', '/scheduling/sessions')).toBe(false);
     expect(roleAllowsRequest('finance', 'GET', '/staff')).toBe(false);
     expect(roleAllowsRequest('finance', 'GET', '/auth/me')).toBe(true);
@@ -46,24 +47,57 @@ describe('staffAuth helpers', () => {
   it('allows front_desk desk writes and record-payment, not refunds', () => {
     expect(roleAllowsRequest('front_desk', 'POST', '/scheduling/sessions')).toBe(true);
     expect(roleAllowsRequest('front_desk', 'POST', '/billing/record-payment')).toBe(true);
+    expect(roleAllowsRequest('front_desk', 'POST', '/billing/charges')).toBe(true);
+    expect(roleAllowsRequest('front_desk', 'POST', '/billing/charges/abc/void')).toBe(true);
+    expect(roleAllowsRequest('front_desk', 'POST', '/billing/ledger/payments')).toBe(true);
+    expect(roleAllowsRequest('front_desk', 'POST', '/billing/invoices')).toBe(true);
+    expect(roleAllowsRequest('front_desk', 'POST', '/billing/invoices/abc/mark-sent')).toBe(true);
     expect(roleAllowsRequest('front_desk', 'POST', '/billing/payment-refunds')).toBe(false);
     expect(roleAllowsRequest('front_desk', 'POST', '/billing/generate-monthly-charges')).toBe(false);
+    expect(roleAllowsRequest('front_desk', 'POST', '/billing/generate-subscription-charges')).toBe(false);
     expect(roleAllowsRequest('front_desk', 'POST', '/participants/merge')).toBe(false);
     expect(roleAllowsRequest('front_desk', 'POST', '/participants/placeholders')).toBe(true);
     expect(roleAllowsRequest('finance', 'POST', '/participants/placeholders')).toBe(false);
     expect(roleAllowsRequest('front_desk', 'POST', '/billing/subscriptions')).toBe(true);
     expect(roleAllowsRequest('finance', 'POST', '/billing/subscriptions')).toBe(true);
+    expect(roleAllowsRequest('front_desk', 'PATCH', '/billing/subscriptions/abc')).toBe(true);
+    expect(roleAllowsRequest('finance', 'PATCH', '/billing/subscriptions/abc')).toBe(true);
+    expect(roleAllowsRequest('front_desk', 'POST', '/billing/subscription-plan-change')).toBe(true);
+    expect(roleAllowsRequest('finance', 'POST', '/billing/subscription-plan-change')).toBe(true);
+    expect(roleAllowsRequest('front_desk', 'POST', '/billing/subscription-upgrade')).toBe(false);
+    expect(roleAllowsRequest('finance', 'POST', '/billing/subscription-upgrade')).toBe(true);
     expect(roleAllowsRequest('front_desk', 'GET', '/billing/plans')).toBe(true);
     expect(roleAllowsRequest('front_desk', 'GET', '/billing/subscriptions/current')).toBe(true);
     expect(roleAllowsRequest('front_desk', 'GET', '/billing/enrollment-board')).toBe(true);
     expect(roleAllowsRequest('finance', 'GET', '/billing/enrollment-board')).toBe(true);
     expect(rolesAllowedForRequest('GET', '/billing/plans')).toEqual(['owner', 'front_desk', 'finance']);
     expect(rolesAllowedForRequest('POST', '/billing/charge-adjustments')).toEqual(['owner', 'finance']);
+    expect(rolesAllowedForRequest('POST', '/billing/charges')).toEqual(['owner', 'finance', 'front_desk']);
+    expect(rolesAllowedForRequest('POST', '/billing/ledger/payments')).toEqual([
+      'owner',
+      'finance',
+      'front_desk',
+    ]);
+    expect(rolesAllowedForRequest('POST', '/billing/invoices')).toEqual(['owner', 'finance', 'front_desk']);
+    expect(rolesAllowedForRequest('POST', '/billing/invoices/abc/mark-sent')).toEqual([
+      'owner',
+      'finance',
+      'front_desk',
+    ]);
     expect(rolesAllowedForRequest('POST', '/participants/placeholders')).toEqual(['owner', 'front_desk']);
     expect(rolesAllowedForRequest('POST', '/billing/subscriptions')).toEqual([
       'owner',
       'finance',
       'front_desk',
+    ]);
+    expect(rolesAllowedForRequest('POST', '/billing/subscription-plan-change')).toEqual([
+      'owner',
+      'finance',
+      'front_desk',
+    ]);
+    expect(rolesAllowedForRequest('POST', '/billing/subscription-upgrade')).toEqual([
+      'owner',
+      'finance',
     ]);
   });
 

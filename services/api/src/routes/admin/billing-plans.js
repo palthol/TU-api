@@ -4,7 +4,7 @@ import { nyCalendarDate } from '../../lib/gymTime.js';
 import { isCurrentlyEffective } from '../../lib/subscriptionCurrent.js';
 
 const PLAN_COLUMNS = 'id, name, plan_category, billing_cadence, price_cents, is_active';
-const CURRENT_SUBSCRIPTION_COLUMNS = `id, account_id, participant_id, status, starts_at, ends_at, created_at, plan_definitions(${PLAN_COLUMNS})`;
+const CURRENT_SUBSCRIPTION_COLUMNS = `id, account_id, participant_id, status, starts_at, ends_at, created_at, billing_day, next_charge_date, plan_definitions(${PLAN_COLUMNS})`;
 
 function handler(supabase, run) {
   return async (req, res) => {
@@ -88,6 +88,11 @@ export function registerBillingPlanRoutes(router, { supabase }) {
 
     const today = nyCalendarDate();
     const current = (data ?? []).find((row) => isCurrentlyEffective(row, today)) ?? null;
-    return res.json({ ok: true, plan: current ? nestedPlan(current) : null });
+    return res.json({
+      ok: true,
+      plan: current ? nestedPlan(current) : null,
+      billing_day: current?.billing_day ?? null,
+      next_charge_date: current?.next_charge_date ?? null,
+    });
   }));
 }

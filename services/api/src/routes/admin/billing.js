@@ -5,14 +5,20 @@
  * matches Discord notification auth (x-admin-key or x-cron-secret).
  */
 
-import { parsePagination } from '../../lib/adminRequestValidation.js';
+import { parseIsoDate, parsePagination, parseUuid } from '../../lib/adminRequestValidation.js';
 import { mapDatabaseError, sendDatabaseError } from '../../lib/exposeSupabaseError.js';
 import { registerBillingEnrollmentBoardRoutes } from './billing-enrollment-board.js';
+import { isMissingColumnError, registerBillingLedgerRoutes } from './billing-ledger.js';
 import { registerBillingObligationRoutes } from './billing-obligations.js';
 import { registerBillingPlanRoutes } from './billing-plans.js';
 
 import { BillingService } from '../../services/billing/BillingService.js';
-import { enrollSubscription } from '../../services/billing/enrollSubscription.js';
+import {
+  enrollSubscription,
+  parseEnrollmentBillingDay,
+  parseEnrollmentInitialPayment,
+  parseEnrollmentNextChargeDate,
+} from '../../services/billing/enrollSubscription.js';
 
 const PAYMENT_METHODS = new Set(['cash', 'card', 'cashapp', 'venmo', 'paypal', 'zelle', 'other']);
 const RECORD_PAYMENT_CHARGE_ERRORS = new Set([
@@ -64,6 +70,20 @@ function recordPaymentResult(data) {
 }
 
 /**
+ * Body or query `dry_run`. Omitted → false (apply). Invalid → { ok:false }.
+ * @param {unknown} bodyValue
+ * @param {unknown} queryValue
+ * @returns {{ ok: true, value: boolean } | { ok: false, error: 'invalid_dry_run' }}
+ */
+function parseDryRunFlag(bodyValue, queryValue) {
+  const raw = bodyValue !== undefined && bodyValue !== null && bodyValue !== '' ? bodyValue : queryValue;
+  if (raw === undefined || raw === null || raw === '') return { ok: true, value: false };
+  if (raw === true || raw === 'true' || raw === '1' || raw === 1) return { ok: true, value: true };
+  if (raw === false || raw === 'false' || raw === '0' || raw === 0) return { ok: true, value: false };
+  return { ok: false, error: 'invalid_dry_run' };
+}
+
+/**
  * Remaining allocatable cents on a charge (net due minus existing allocations).
  */
 async function getChargeAllocatableCents(supabase, chargeId) {
@@ -83,6 +103,7 @@ export function registerAdminBillingRoutes(router, { supabase }) {
   registerBillingPlanRoutes(router, { supabase });
   registerBillingEnrollmentBoardRoutes(router, { supabase });
   registerBillingObligationRoutes(router, { supabase });
+  registerBillingLedgerRoutes(router, { supabase });
 
   router.post('/billing/external-counterparty-accounts', async (req, res) => {
     try {
@@ -277,6 +298,8 @@ export function registerAdminBillingRoutes(router, { supabase }) {
         create_initial_charge,
         notes,
         created_by,
+        next_charge_date,
+        billing_day,
       } = req.body || {};
 
       if (!participant_id || typeof participant_id !== 'string') {
@@ -308,6 +331,24 @@ export function registerAdminBillingRoutes(router, { supabase }) {
         return res.status(400).json({ ok: false, error: 'invalid_notes' });
       }
 
+      const initialPayment = parseEnrollmentInitialPayment(req.body);
+      if (initialPayment.error) {
+        return res.status(400).json({ ok: false, error: initialPayment.error });
+      }
+      if (initialPayment.ok && create_initial_charge === false) {
+        return res.status(400).json({ ok: false, error: 'initial_payment_requires_charge' });
+      }
+
+      const nextChargeDate = parseEnrollmentNextChargeDate(next_charge_date);
+      if (nextChargeDate.error) {
+        return res.status(400).json({ ok: false, error: nextChargeDate.error });
+      }
+
+      const billingDay = parseEnrollmentBillingDay(billing_day);
+      if (billingDay.error) {
+        return res.status(400).json({ ok: false, error: billingDay.error });
+      }
+
       const enrolled = await enrollSubscription(supabase, {
         participant_id: participant_id.trim(),
         plan_definition_id: planDefinitionId,
@@ -317,6 +358,9 @@ export function registerAdminBillingRoutes(router, { supabase }) {
         create_initial_charge,
         notes: notes || null,
         created_by: typeof created_by === 'string' && created_by.trim() ? created_by.trim() : 'admin_api',
+        next_charge_date: nextChargeDate.ok ? nextChargeDate.value : null,
+        billing_day: billingDay.ok ? billingDay.value : null,
+        initial_payment: initialPayment.ok ? initialPayment.value : null,
       });
       if (enrolled.error) {
         const context =
@@ -325,7 +369,7 @@ export function registerAdminBillingRoutes(router, { supabase }) {
       }
 
       const result = enrolled.data && typeof enrolled.data === 'object' ? enrolled.data : {};
-      return res.json({
+      const payload = {
         ok: true,
         subscription_id: result.subscription_id ?? null,
         account_id: result.account_id ?? null,
@@ -333,6 +377,249 @@ export function registerAdminBillingRoutes(router, { supabase }) {
         plan_definition_id: result.plan_definition_id ?? planDefinitionId,
         initial_charge_id: result.initial_charge_id ?? null,
         automatic_billing_starts_at: result.automatic_billing_starts_at ?? null,
+        next_charge_date: result.next_charge_date ?? null,
+        billing_day: result.billing_day ?? (billingDay.ok ? billingDay.value : null),
+      };
+      if (initialPayment.ok) {
+        payload.payment_id = result.payment_id ?? null;
+        payload.receipt_id = result.receipt_id ?? null;
+      }
+      return res.json(payload);
+    } catch (e) {
+      console.error(e);
+      return res.status(500).json({ ok: false, error: 'server_error' });
+    }
+  });
+
+  router.patch('/billing/subscriptions/:id', async (req, res) => {
+    try {
+      if (!supabase) return res.status(500).json({ ok: false, error: 'supabase_not_configured' });
+      const subscriptionId = parseUuid(req.params.id);
+      if (!subscriptionId) {
+        return res.status(400).json({ ok: false, error: 'invalid_subscription_id' });
+      }
+
+      const body = req.body && typeof req.body === 'object' ? req.body : {};
+      const patch = {};
+
+      if (Object.prototype.hasOwnProperty.call(body, 'billing_day')) {
+        if (body.billing_day === null) {
+          patch.billing_day = null;
+        } else {
+          const billingDay = parseEnrollmentBillingDay(body.billing_day);
+          if (billingDay.error || billingDay.omitted) {
+            return res.status(400).json({ ok: false, error: 'invalid_billing_day' });
+          }
+          patch.billing_day = billingDay.value;
+        }
+      }
+
+      if (Object.prototype.hasOwnProperty.call(body, 'next_charge_date')) {
+        if (body.next_charge_date === null) {
+          patch.next_charge_date = null;
+          patch.automatic_billing_starts_at = null;
+        } else {
+          const nextChargeDate = parseEnrollmentNextChargeDate(body.next_charge_date);
+          if (nextChargeDate.error || nextChargeDate.omitted) {
+            return res.status(400).json({ ok: false, error: 'invalid_next_charge_date' });
+          }
+          patch.next_charge_date = nextChargeDate.value;
+          patch.automatic_billing_starts_at = nextChargeDate.value;
+        }
+      }
+
+      if (!Object.keys(patch).length) {
+        return res.status(400).json({ ok: false, error: 'no_updates' });
+      }
+
+      patch.updated_at = new Date().toISOString();
+
+      const { data, error } = await supabase
+        .from('subscriptions')
+        .update(patch)
+        .eq('id', subscriptionId)
+        .select(
+          'id, account_id, participant_id, plan_definition_id, status, billing_day, next_charge_date, automatic_billing_starts_at',
+        )
+        .maybeSingle();
+      if (error) {
+        if (isMissingColumnError(error, 'billing_day')) {
+          return res.status(503).json({ ok: false, error: 'subscription_schema_unavailable' });
+        }
+        return sendDatabaseError(res, error, { context: 'billing.subscriptions.patch' });
+      }
+      if (!data) {
+        return res.status(404).json({ ok: false, error: 'subscription_not_found' });
+      }
+
+      return res.json({
+        ok: true,
+        subscription_id: data.id,
+        account_id: data.account_id ?? null,
+        participant_id: data.participant_id ?? null,
+        plan_definition_id: data.plan_definition_id ?? null,
+        status: data.status ?? null,
+        billing_day: data.billing_day ?? null,
+        next_charge_date: data.next_charge_date ?? null,
+        automatic_billing_starts_at: data.automatic_billing_starts_at ?? null,
+      });
+    } catch (e) {
+      console.error(e);
+      return res.status(500).json({ ok: false, error: 'server_error' });
+    }
+  });
+
+  router.post('/billing/subscription-plan-change', async (req, res) => {
+    try {
+      if (!supabase) return res.status(500).json({ ok: false, error: 'supabase_not_configured' });
+      const {
+        subscription_id,
+        person_id,
+        participant_id,
+        plan_id,
+        plan_definition_id,
+        new_plan_definition_id,
+        effective_date,
+        notes,
+        created_by,
+      } = req.body || {};
+
+      const hasSubscription = subscription_id != null && subscription_id !== '';
+      const hasPerson = (person_id != null && person_id !== '') || (participant_id != null && participant_id !== '');
+      if (!hasSubscription && !hasPerson) {
+        return res.status(400).json({ ok: false, error: 'subscription_or_person_id_required' });
+      }
+      if (hasSubscription && hasPerson) {
+        return res.status(400).json({ ok: false, error: 'subscription_xor_person_id' });
+      }
+
+      let subscriptionId = null;
+      if (hasSubscription) {
+        subscriptionId = parseUuid(subscription_id);
+        if (!subscriptionId) {
+          return res.status(400).json({ ok: false, error: 'invalid_subscription_id' });
+        }
+      }
+
+      let participantId = null;
+      if (hasPerson) {
+        if (person_id != null && person_id !== '' && participant_id != null && participant_id !== '') {
+          const personId = parseUuid(person_id);
+          const participantAlias = parseUuid(participant_id);
+          if (!personId || !participantAlias || personId !== participantAlias) {
+            return res.status(400).json({ ok: false, error: 'invalid_person_id' });
+          }
+          participantId = personId;
+        } else {
+          const personRaw = person_id != null && person_id !== '' ? person_id : participant_id;
+          participantId = parseUuid(personRaw);
+          if (!participantId) {
+            return res.status(400).json({ ok: false, error: 'invalid_person_id' });
+          }
+        }
+      }
+
+      const planRaw =
+        (typeof plan_id === 'string' && plan_id.trim() && plan_id) ||
+        (typeof plan_definition_id === 'string' && plan_definition_id.trim() && plan_definition_id) ||
+        (typeof new_plan_definition_id === 'string' && new_plan_definition_id.trim() && new_plan_definition_id) ||
+        '';
+      if (!planRaw) {
+        return res.status(400).json({ ok: false, error: 'plan_id_required' });
+      }
+      const planDefinitionId = parseUuid(planRaw);
+      if (!planDefinitionId) {
+        return res.status(400).json({ ok: false, error: 'invalid_plan_id' });
+      }
+
+      let effectiveDate = null;
+      if (effective_date != null && effective_date !== '') {
+        effectiveDate = parseIsoDate(effective_date);
+        if (!effectiveDate) {
+          return res.status(400).json({ ok: false, error: 'invalid_effective_date' });
+        }
+      }
+      if (notes != null && typeof notes !== 'string') {
+        return res.status(400).json({ ok: false, error: 'invalid_notes' });
+      }
+      if (created_by != null && typeof created_by !== 'string') {
+        return res.status(400).json({ ok: false, error: 'invalid_created_by' });
+      }
+
+      const createdBy =
+        typeof created_by === 'string' && created_by.trim()
+          ? created_by.trim()
+          : typeof req.staff?.actorLabel === 'string' && req.staff.actorLabel.trim()
+            ? req.staff.actorLabel.trim()
+            : 'admin_api';
+
+      const billingService = new BillingService(supabase);
+      let result;
+      try {
+        result = await billingService.changeSubscriptionPlanNoCharge({
+          subscriptionId,
+          participantId,
+          planDefinitionId,
+          effectiveDate,
+          notes: typeof notes === 'string' ? notes : null,
+          createdBy,
+        });
+      } catch (error) {
+        return sendDatabaseError(res, error, { context: 'change_subscription_plan_no_charge' });
+      }
+
+      return res.json({
+        ok: true,
+        old_subscription_id: result.old_subscription_id ?? null,
+        new_subscription_id: result.new_subscription_id ?? result.old_subscription_id ?? null,
+        account_id: result.account_id ?? null,
+        participant_id: result.participant_id ?? participantId,
+        plan_definition_id: result.plan_definition_id ?? planDefinitionId,
+        current_plan_definition_id: result.current_plan_definition_id ?? null,
+        pending_plan_definition_id: result.pending_plan_definition_id ?? null,
+        effective_date: result.effective_date ?? effectiveDate,
+        takes_effect_on: result.takes_effect_on ?? result.next_charge_date ?? null,
+        next_charge_date: result.next_charge_date ?? null,
+        initial_charge_id: null,
+        automatic_billing_starts_at: result.automatic_billing_starts_at ?? null,
+      });
+    } catch (e) {
+      console.error(e);
+      return res.status(500).json({ ok: false, error: 'server_error' });
+    }
+  });
+
+  router.post('/billing/generate-subscription-charges', async (req, res) => {
+    const ranAt = new Date().toISOString();
+    try {
+      if (!supabase) return res.status(500).json({ ok: false, error: 'supabase_not_configured' });
+      const parsed = parseDryRunFlag(req.body?.dry_run, req.query?.dry_run);
+      if (!parsed.ok) return res.status(400).json({ ok: false, error: parsed.error });
+      const dryRun = parsed.value;
+
+      const billingService = new BillingService(supabase);
+      let charges;
+      try {
+        charges = await billingService.generateSubscriptionCharges({ dryRun });
+      } catch (error) {
+        return sendDatabaseError(res, error, { context: 'billing.generate_subscription_charges' });
+      }
+
+      const chargeIds = charges.map((row) => row?.charge_id).filter(Boolean);
+      console.info('billing.generate_subscription_charges.succeeded', {
+        ran_at: ranAt,
+        dry_run: dryRun,
+        created: dryRun ? 0 : charges.length,
+        would_create: dryRun ? charges.length : undefined,
+      });
+      return res.json({
+        ok: true,
+        ran_at: ranAt,
+        dry_run: dryRun,
+        created: dryRun ? 0 : charges.length,
+        would_create: dryRun ? charges.length : 0,
+        charge_ids: chargeIds,
+        charges,
       });
     } catch (e) {
       console.error(e);
