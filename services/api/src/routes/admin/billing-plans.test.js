@@ -210,6 +210,8 @@ describe('GET /api/admin/billing/subscriptions/current', () => {
     ends_at = null,
     participant_id = PARTICIPANT_ID,
     account_id = ACCOUNT_ID,
+    billing_day = null,
+    next_charge_date = null,
   } = {}) {
     return {
       id: SUBSCRIPTION_ID,
@@ -219,6 +221,8 @@ describe('GET /api/admin/billing/subscriptions/current', () => {
       starts_at,
       ends_at,
       created_at: '2020-01-01T00:00:00.000Z',
+      billing_day,
+      next_charge_date,
       plan_definitions: plan,
     };
   }
@@ -249,7 +253,12 @@ describe('GET /api/admin/billing/subscriptions/current', () => {
       .query({ participant_id: PARTICIPANT_ID })
       .set('x-admin-key', PERSONAL_KEY);
     expect(res.status).toBe(200);
-    expect(res.body).toEqual({ ok: true, plan: ACTIVE_GROUP });
+    expect(res.body).toEqual({
+      ok: true,
+      plan: ACTIVE_GROUP,
+      billing_day: null,
+      next_charge_date: null,
+    });
   });
 
   it('requires a participant or account id', async () => {
@@ -289,7 +298,12 @@ describe('GET /api/admin/billing/subscriptions/current', () => {
       .query({ participant_id: PARTICIPANT_ID })
       .set('x-admin-key', PERSONAL_KEY);
     expect(res.status).toBe(200);
-    expect(res.body).toEqual({ ok: true, plan: null });
+    expect(res.body).toEqual({
+      ok: true,
+      plan: null,
+      billing_day: null,
+      next_charge_date: null,
+    });
     expect(queries[0].table).toBe('subscriptions');
     expect(queries[0].q.eq).toHaveBeenCalledWith('status', 'active');
     expect(queries[0].q.eq).toHaveBeenCalledWith('participant_id', PARTICIPANT_ID);
@@ -304,8 +318,40 @@ describe('GET /api/admin/billing/subscriptions/current', () => {
       .query({ account_id: ACCOUNT_ID })
       .set('x-admin-key', PERSONAL_KEY);
     expect(res.status).toBe(200);
-    expect(res.body).toEqual({ ok: true, plan: null });
+    expect(res.body).toEqual({
+      ok: true,
+      plan: null,
+      billing_day: null,
+      next_charge_date: null,
+    });
     expect(queries[0].q.eq).toHaveBeenCalledWith('account_id', ACCOUNT_ID);
+  });
+
+  it('returns billing_day and next_charge_date for an anniversary enrollment', async () => {
+    const { app } = setup({
+      tables: {
+        subscriptions: {
+          data: [
+            currentSubscription({
+              billing_day: 16,
+              next_charge_date: '2027-01-16',
+            }),
+          ],
+          error: null,
+        },
+      },
+    });
+    const res = await request(app)
+      .get('/api/admin/billing/subscriptions/current')
+      .query({ participant_id: PARTICIPANT_ID })
+      .set('x-admin-key', PERSONAL_KEY);
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({
+      ok: true,
+      plan: ACTIVE_GROUP,
+      billing_day: 16,
+      next_charge_date: '2027-01-16',
+    });
   });
 
   it('returns the enrolled plan for a populated current subscription', async () => {
@@ -317,7 +363,12 @@ describe('GET /api/admin/billing/subscriptions/current', () => {
       .query({ participant_id: PARTICIPANT_ID, account_id: ACCOUNT_ID })
       .set('x-admin-key', PERSONAL_KEY);
     expect(res.status).toBe(200);
-    expect(res.body).toEqual({ ok: true, plan: ACTIVE_GROUP });
+    expect(res.body).toEqual({
+      ok: true,
+      plan: ACTIVE_GROUP,
+      billing_day: null,
+      next_charge_date: null,
+    });
     expect(res.body.plan).not.toHaveProperty('description');
     expect(queries[0].q.eq).toHaveBeenCalledWith('participant_id', PARTICIPANT_ID);
     expect(queries[0].q.eq).toHaveBeenCalledWith('account_id', ACCOUNT_ID);
@@ -342,7 +393,12 @@ describe('GET /api/admin/billing/subscriptions/current', () => {
       .query({ participant_id: PARTICIPANT_ID })
       .set('x-admin-key', PERSONAL_KEY);
     expect(res.status).toBe(200);
-    expect(res.body).toEqual({ ok: true, plan: null });
+    expect(res.body).toEqual({
+      ok: true,
+      plan: null,
+      billing_day: null,
+      next_charge_date: null,
+    });
   });
 
   it('still returns a currently enrolled plan after the catalog row is deactivated', async () => {
@@ -369,6 +425,8 @@ describe('GET /api/admin/billing/subscriptions/current', () => {
         price_cents: 2500,
         is_active: false,
       },
+      billing_day: null,
+      next_charge_date: null,
     });
   });
 });

@@ -221,4 +221,19 @@ describe('POST /api/admin/billing/generate-subscription-charges', () => {
     expect(sql).toMatch(/pg_cron/);
     expect(sql).toMatch(/America\/New_York/);
   });
+
+  it('documents anniversary billing_day on the follow-up generator migration', () => {
+    const sql = readFileSync(
+      join(
+        dirname(fileURLToPath(import.meta.url)),
+        '../../../../../supabase/migrations/20261211200000_subscription_anniversary_billing.sql',
+      ),
+      'utf8',
+    );
+    expect(sql).toMatch(/add column if not exists billing_day smallint/);
+    expect(sql).toMatch(/billing_day is null or \(billing_day >= 1 and billing_day <= 31\)/);
+    expect(sql).toMatch(/private\.subscription_anniversary_in_month/);
+    expect(sql).toMatch(/s\.billing_day/);
+    expect(sql).toMatch(/on conflict \(subscription_id, period_start\) do nothing/);
+  });
 });

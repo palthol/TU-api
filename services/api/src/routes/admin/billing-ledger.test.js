@@ -15,6 +15,11 @@ const ACCOUNT_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const CHARGE_OLD_ID = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 const CHARGE_NEW_ID = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
 const CHARGE_THIRD_ID = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+const INVOICE_ISSUED_ID = '99999999-9999-4999-8999-999999999999';
+const INVOICE_SENT_ID = '88888888-8888-4888-8888-888888888888';
+const INVOICE_PAID_ID = '77777777-7777-4777-8777-777777777777';
+const INVOICE_VOID_ID = '66666666-6666-4666-8666-666666666666';
+const INVOICE_PAID_UNSTAMPED_ID = '55555555-5555-4555-8555-555555555555';
 
 const PERSON = {
   id: PERSON_ID,
@@ -39,6 +44,32 @@ function membershipRow() {
     role: 'member',
     created_at: '2026-01-01T00:00:00.000Z',
     accounts: ACCOUNT,
+  };
+}
+
+function formalInvoice({
+  id,
+  invoiceNumber,
+  status = 'issued',
+  sentAt = null,
+  issuedAt = '2026-02-15',
+  dueAt = '2026-03-01',
+  totalCents = 5000,
+  createdAt = '2026-02-15T00:00:00.000Z',
+}) {
+  return {
+    id,
+    invoice_number: invoiceNumber,
+    account_id: ACCOUNT_ID,
+    participant_id: PERSON_ID,
+    issued_at: issuedAt,
+    due_at: dueAt,
+    status,
+    total_cents: totalCents,
+    currency: 'USD',
+    notes: null,
+    sent_at: sentAt,
+    created_at: createdAt,
   };
 }
 
@@ -717,22 +748,16 @@ describe('admin billing ledger routes', () => {
       },
     ];
     seed.invoices = [
-      {
-        id: '99999999-9999-4999-8999-999999999999',
-        invoice_number: 'INV-0003',
-        account_id: ACCOUNT_ID,
-        participant_id: PERSON_ID,
-        issued_at: '2026-02-15',
-        due_at: '2026-02-01',
-        status: 'issued',
-        total_cents: 5000,
-        created_at: '2026-02-15T00:00:00.000Z',
-      },
+      formalInvoice({
+        id: INVOICE_ISSUED_ID,
+        invoiceNumber: 'INV-0003',
+        dueAt: '2026-02-01',
+      }),
     ];
     seed.invoice_charges = [
       {
         id: randomUUID(),
-        invoice_id: '99999999-9999-4999-8999-999999999999',
+        invoice_id: INVOICE_ISSUED_ID,
         charge_id: CHARGE_NEW_ID,
         amount_cents: 5000,
       },
@@ -892,5 +917,183 @@ describe('admin billing ledger routes', () => {
       });
     expect(res.status).toBe(200);
     expect(res.body.charge.amount_cents).toBe(900);
+  });
+
+  function seedWithInvoices() {
+    const seed = seedWithTwoOpenCharges();
+    seed.invoices = [
+      formalInvoice({
+        id: INVOICE_ISSUED_ID,
+        invoiceNumber: 'INV-0100',
+        issuedAt: '2026-04-01',
+        createdAt: '2026-04-01T00:00:00.000Z',
+      }),
+      formalInvoice({
+        id: INVOICE_SENT_ID,
+        invoiceNumber: 'INV-0101',
+        status: 'sent',
+        sentAt: '2026-03-20T12:00:00.000Z',
+        issuedAt: '2026-03-15',
+        createdAt: '2026-03-15T00:00:00.000Z',
+      }),
+      formalInvoice({
+        id: INVOICE_PAID_ID,
+        invoiceNumber: 'INV-0102',
+        status: 'paid',
+        sentAt: '2026-02-10T09:00:00.000Z',
+        issuedAt: '2026-02-01',
+        createdAt: '2026-02-01T00:00:00.000Z',
+      }),
+      formalInvoice({
+        id: INVOICE_VOID_ID,
+        invoiceNumber: 'INV-0103',
+        status: 'void',
+        issuedAt: '2026-01-15',
+        createdAt: '2026-01-15T00:00:00.000Z',
+      }),
+      formalInvoice({
+        id: INVOICE_PAID_UNSTAMPED_ID,
+        invoiceNumber: 'INV-0104',
+        status: 'paid',
+        sentAt: null,
+        issuedAt: '2026-05-01',
+        createdAt: '2026-05-01T00:00:00.000Z',
+      }),
+    ];
+    seed.invoice_charges = [
+      {
+        id: randomUUID(),
+        invoice_id: INVOICE_ISSUED_ID,
+        charge_id: CHARGE_OLD_ID,
+        amount_cents: 3000,
+      },
+    ];
+    return seed;
+  }
+
+  it('marks an issued invoice as sent and sets sent_at', async () => {
+    const { app, db } = setup({ seed: seedWithInvoices() });
+    const res = await request(app)
+      .post(`/api/admin/billing/invoices/${INVOICE_ISSUED_ID}/mark-sent`)
+      .set('x-admin-key', PERSONAL_KEY)
+      .send({ sent_at: '2026-04-02T16:30:00.000Z' });
+    expect(res.status).toBe(200);
+    expect(res.body.ok).toBe(true);
+    expect(res.body.invoice.status).toBe('sent');
+    expect(res.body.invoice.sent_at).toBe('2026-04-02T16:30:00.000Z');
+    expect(res.body.invoice.charge_ids).toEqual([CHARGE_OLD_ID]);
+    const stored = db.tables.invoices.find((row) => row.id === INVOICE_ISSUED_ID);
+    expect(stored.status).toBe('sent');
+    expect(stored.sent_at).toBe('2026-04-02T16:30:00.000Z');
+  });
+
+  it('is idempotent when the invoice is already sent', async () => {
+    const { app, db } = setup({ seed: seedWithInvoices() });
+    const res = await request(app)
+      .post(`/api/admin/billing/invoices/${INVOICE_SENT_ID}/mark-sent`)
+      .set('x-admin-key', PERSONAL_KEY)
+      .send({ sent_at: '2026-12-01T00:00:00.000Z' });
+    expect(res.status).toBe(200);
+    expect(res.body.invoice.status).toBe('sent');
+    expect(res.body.invoice.sent_at).toBe('2026-03-20T12:00:00.000Z');
+    const stored = db.tables.invoices.find((row) => row.id === INVOICE_SENT_ID);
+    expect(stored.sent_at).toBe('2026-03-20T12:00:00.000Z');
+  });
+
+  it('rejects void invoices, missing invoices, and invalid sent_at', async () => {
+    const { app } = setup({ seed: seedWithInvoices() });
+    const voided = await request(app)
+      .post(`/api/admin/billing/invoices/${INVOICE_VOID_ID}/mark-sent`)
+      .set('x-admin-key', PERSONAL_KEY)
+      .send({});
+    expect(voided.status).toBe(409);
+    expect(voided.body).toEqual({ ok: false, error: 'invoice_already_void' });
+
+    const missing = await request(app)
+      .post('/api/admin/billing/invoices/aaaaaaaa-aaaa-4aaa-8aaa-ffffffffffff/mark-sent')
+      .set('x-admin-key', PERSONAL_KEY)
+      .send({});
+    expect(missing.status).toBe(404);
+    expect(missing.body).toEqual({ ok: false, error: 'invoice_not_found' });
+
+    const badId = await request(app)
+      .post('/api/admin/billing/invoices/not-a-uuid/mark-sent')
+      .set('x-admin-key', PERSONAL_KEY)
+      .send({});
+    expect(badId.status).toBe(400);
+    expect(badId.body).toEqual({ ok: false, error: 'invalid_invoice_id' });
+
+    const badSentAt = await request(app)
+      .post(`/api/admin/billing/invoices/${INVOICE_ISSUED_ID}/mark-sent`)
+      .set('x-admin-key', PERSONAL_KEY)
+      .send({ sent_at: 'not-a-date' });
+    expect(badSentAt.status).toBe(400);
+    expect(badSentAt.body).toEqual({ ok: false, error: 'invalid_sent_at' });
+
+    const numericSentAt = await request(app)
+      .post(`/api/admin/billing/invoices/${INVOICE_ISSUED_ID}/mark-sent`)
+      .set('x-admin-key', PERSONAL_KEY)
+      .send({ sent_at: 20260402 });
+    expect(numericSentAt.status).toBe(400);
+    expect(numericSentAt.body).toEqual({ ok: false, error: 'invalid_sent_at' });
+  });
+
+  it('does not downgrade a paid invoice to sent', async () => {
+    const { app, db } = setup({ seed: seedWithInvoices() });
+    const stamped = await request(app)
+      .post(`/api/admin/billing/invoices/${INVOICE_PAID_ID}/mark-sent`)
+      .set('x-admin-key', PERSONAL_KEY)
+      .send({ sent_at: '2026-12-01T00:00:00.000Z' });
+    expect(stamped.status).toBe(200);
+    expect(stamped.body.invoice.status).toBe('paid');
+    expect(stamped.body.invoice.sent_at).toBe('2026-02-10T09:00:00.000Z');
+
+    const unstamped = await request(app)
+      .post(`/api/admin/billing/invoices/${INVOICE_PAID_UNSTAMPED_ID}/mark-sent`)
+      .set('x-admin-key', PERSONAL_KEY)
+      .send({ sent_at: '2026-05-02T08:00:00.000Z' });
+    expect(unstamped.status).toBe(200);
+    expect(unstamped.body.invoice.status).toBe('paid');
+    expect(unstamped.body.invoice.sent_at).toBe('2026-05-02T08:00:00.000Z');
+    expect(db.tables.invoices.find((row) => row.id === INVOICE_PAID_UNSTAMPED_ID).status).toBe('paid');
+  });
+
+  it('lists invoices filtered by status=sent and returns sent_at', async () => {
+    const { app } = setup({ seed: seedWithInvoices() });
+    const sent = await request(app)
+      .get('/api/admin/billing/invoices')
+      .query({ status: 'sent' })
+      .set('x-admin-key', PERSONAL_KEY);
+    expect(sent.status).toBe(200);
+    expect(sent.body.rows).toHaveLength(1);
+    expect(sent.body.rows[0].id).toBe(INVOICE_SENT_ID);
+    expect(sent.body.rows[0].status).toBe('sent');
+    expect(sent.body.rows[0].sent_at).toBe('2026-03-20T12:00:00.000Z');
+
+    const badStatus = await request(app)
+      .get('/api/admin/billing/invoices')
+      .query({ status: 'draft' })
+      .set('x-admin-key', PERSONAL_KEY);
+    expect(badStatus.status).toBe(400);
+    expect(badStatus.body).toEqual({ ok: false, error: 'invalid_invoice_status' });
+
+    const ledger = await request(app)
+      .get(`/api/admin/billing/people/${PERSON_ID}/ledger`)
+      .set('x-admin-key', PERSONAL_KEY);
+    expect(ledger.status).toBe(200);
+    const sentRow = ledger.body.invoices.find((row) => row.id === INVOICE_SENT_ID);
+    expect(sentRow.status).toBe('sent');
+    expect(sentRow.sent_at).toBe('2026-03-20T12:00:00.000Z');
+  });
+
+  it('allows front_desk to mark an invoice sent', async () => {
+    const { app } = setup({ role: 'front_desk', seed: seedWithInvoices() });
+    const res = await request(app)
+      .post(`/api/admin/billing/invoices/${INVOICE_ISSUED_ID}/mark-sent`)
+      .set('x-admin-key', PERSONAL_KEY)
+      .send({});
+    expect(res.status).toBe(200);
+    expect(res.body.invoice.status).toBe('sent');
+    expect(res.body.invoice.sent_at).toEqual(expect.any(String));
   });
 });

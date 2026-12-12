@@ -97,6 +97,7 @@ const MACHINE_KEY_STATUS = Object.freeze({
   invoice_rpc_unavailable: 503,
   ledger_schema_unavailable: 503,
   invoice_schema_unavailable: 503,
+  subscription_schema_unavailable: 503,
   plan_not_found: 404,
   subscription_not_found: 404,
   no_active_subscription: 404,
@@ -114,6 +115,17 @@ const MACHINE_KEY_STATUS = Object.freeze({
   invalid_email: 400,
   invalid_phone: 400,
   account_id_xor_account_name: 400,
+  invalid_payment_method: 400,
+  invalid_paid_at: 400,
+  invalid_sent_at: 400,
+  invalid_invoice_status: 400,
+  invoice_already_void: 409,
+  invalid_next_charge_date: 400,
+  invalid_billing_day: 400,
+  invalid_initial_payment: 400,
+  initial_payment_conflict: 400,
+  initial_payment_requires_charge: 400,
+  initial_charge_required: 400,
 });
 
 function statusForMachineKey(key) {
