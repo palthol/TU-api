@@ -796,7 +796,7 @@ export async function loadBackfillSnapshot(supabase, { today } = {}) {
   const subscriptions = participantIds.length
     ? await selectRows(supabase, 'subscriptions', {
         columns:
-          'id, account_id, participant_id, status, starts_at, ends_at, created_at, plan_definition_id, plan_definitions(id, name, plan_category, billing_cadence, price_cents, is_active)',
+          'id, account_id, participant_id, status, starts_at, ends_at, created_at, plan_definition_id, plan_definitions!subscriptions_plan_definition_id_fkey(id, name, plan_category, billing_cadence, price_cents, is_active)',
         eq: { status: 'active' },
         inFilter: { column: 'participant_id', values: participantIds },
         order: [

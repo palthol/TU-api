@@ -577,7 +577,8 @@ lookups; if an account has several currently effective enrollments, the most
 recently started one wins.
 
 Does not return names, emails, or other personal fields — only the plan used to
-prefill a receipt amount.
+prefill a receipt amount, plus the current subscription `id` so operators can
+`PATCH /billing/subscriptions/:id`.
 
 **Query:**
 
@@ -589,7 +590,7 @@ At least one is required. Both may be sent together (AND).
 **Response (no current enrollment, including production’s empty subscriptions):**
 
 ```json
-{ "ok": true, "plan": null, "billing_day": null, "next_charge_date": null }
+{ "ok": true, "id": null, "plan": null, "billing_day": null, "next_charge_date": null }
 ```
 
 **Response (enrolled):**
@@ -597,6 +598,7 @@ At least one is required. Both may be sent together (AND).
 ```json
 {
   "ok": true,
+  "id": "uuid",
   "plan": {
     "id": "uuid",
     "name": "Basic Group Plan",
@@ -610,11 +612,14 @@ At least one is required. Both may be sent together (AND).
 }
 ```
 
+`id` is the current `subscriptions` row UUID (the same id used by `PATCH /billing/subscriptions/:id`). It is `null` when there is no current enrollment.
+
 `billing_day` / `next_charge_date` are `null` when there is no current enrollment, and when the current row still uses calendar-month billing (`billing_day` null). They require migration `20261211200000`.
 
 A subscription is current when `status = 'active'`, `starts_at` is today or
 earlier (America/New_York calendar date), and `ends_at` is null or today or
-later. Paused, cancelled, expired, and future-dated access return `plan: null`.
+later. Paused, cancelled, expired, and future-dated access return `plan: null`
+and `id: null`.
 Unknown ids also return `plan: null` (not 404). If the person is still enrolled
 on a catalog row that was later deactivated, that plan is returned with
 `is_active: false`.

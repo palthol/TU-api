@@ -255,6 +255,7 @@ describe('GET /api/admin/billing/subscriptions/current', () => {
     expect(res.status).toBe(200);
     expect(res.body).toEqual({
       ok: true,
+      id: SUBSCRIPTION_ID,
       plan: ACTIVE_GROUP,
       billing_day: null,
       next_charge_date: null,
@@ -300,6 +301,7 @@ describe('GET /api/admin/billing/subscriptions/current', () => {
     expect(res.status).toBe(200);
     expect(res.body).toEqual({
       ok: true,
+      id: null,
       plan: null,
       billing_day: null,
       next_charge_date: null,
@@ -320,6 +322,7 @@ describe('GET /api/admin/billing/subscriptions/current', () => {
     expect(res.status).toBe(200);
     expect(res.body).toEqual({
       ok: true,
+      id: null,
       plan: null,
       billing_day: null,
       next_charge_date: null,
@@ -348,9 +351,27 @@ describe('GET /api/admin/billing/subscriptions/current', () => {
     expect(res.status).toBe(200);
     expect(res.body).toEqual({
       ok: true,
+      id: SUBSCRIPTION_ID,
       plan: ACTIVE_GROUP,
       billing_day: 16,
       next_charge_date: '2027-01-16',
+    });
+  });
+
+  it('returns the subscription id for PATCH /billing/subscriptions/:id', async () => {
+    const { app } = setup({
+      tables: { subscriptions: { data: [currentSubscription()], error: null } },
+    });
+    const res = await request(app)
+      .get('/api/admin/billing/subscriptions/current')
+      .query({ participant_id: PARTICIPANT_ID })
+      .set('x-admin-key', PERSONAL_KEY);
+    expect(res.status).toBe(200);
+    expect(res.body.id).toBe(SUBSCRIPTION_ID);
+    expect(res.body).toMatchObject({
+      ok: true,
+      id: SUBSCRIPTION_ID,
+      plan: ACTIVE_GROUP,
     });
   });
 
@@ -365,6 +386,7 @@ describe('GET /api/admin/billing/subscriptions/current', () => {
     expect(res.status).toBe(200);
     expect(res.body).toEqual({
       ok: true,
+      id: SUBSCRIPTION_ID,
       plan: ACTIVE_GROUP,
       billing_day: null,
       next_charge_date: null,
@@ -372,6 +394,22 @@ describe('GET /api/admin/billing/subscriptions/current', () => {
     expect(res.body.plan).not.toHaveProperty('description');
     expect(queries[0].q.eq).toHaveBeenCalledWith('participant_id', PARTICIPANT_ID);
     expect(queries[0].q.eq).toHaveBeenCalledWith('account_id', ACCOUNT_ID);
+  });
+
+  it('embeds current plan_definitions via subscriptions_plan_definition_id_fkey (PGRST201)', async () => {
+    const { app, queries } = setup({
+      tables: { subscriptions: { data: [currentSubscription()], error: null } },
+    });
+    const res = await request(app)
+      .get('/api/admin/billing/subscriptions/current')
+      .query({ participant_id: PARTICIPANT_ID })
+      .set('x-admin-key', PERSONAL_KEY);
+    expect(res.status).toBe(200);
+    expect(res.body.plan).toEqual(ACTIVE_GROUP);
+    expect(queries[0].table).toBe('subscriptions');
+    const selectArg = queries[0].q.select.mock.calls[0][0];
+    expect(selectArg).toContain('plan_definitions!subscriptions_plan_definition_id_fkey(');
+    expect(selectArg).not.toMatch(/plan_definitions\(/);
   });
 
   it('does not treat paused, cancelled, future, or ended enrollments as current', async () => {
@@ -395,6 +433,7 @@ describe('GET /api/admin/billing/subscriptions/current', () => {
     expect(res.status).toBe(200);
     expect(res.body).toEqual({
       ok: true,
+      id: null,
       plan: null,
       billing_day: null,
       next_charge_date: null,
@@ -417,6 +456,7 @@ describe('GET /api/admin/billing/subscriptions/current', () => {
     expect(res.status).toBe(200);
     expect(res.body).toEqual({
       ok: true,
+      id: SUBSCRIPTION_ID,
       plan: {
         id: INACTIVE_PLAN_ID,
         name: 'Retired Drop-In',
