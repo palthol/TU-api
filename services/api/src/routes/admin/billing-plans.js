@@ -90,6 +90,7 @@ export function registerBillingPlanRoutes(router, { supabase }) {
     const current = (data ?? []).find((row) => isCurrentlyEffective(row, today)) ?? null;
     return res.json({
       ok: true,
+      id: current?.id ?? null,
       plan: current ? nestedPlan(current) : null,
       billing_day: current?.billing_day ?? null,
       next_charge_date: current?.next_charge_date ?? null,
