@@ -1829,6 +1829,50 @@ Staff grant or deduction on the existing `entitlement_credits` ledger. Quantity 
 
 Needs owner OK before production apply of migration `20261215140000_class_credits.sql`.
 
+#### `GET /api/admin/scheduling-v2/reports/attendance`
+
+Read-only per-session attendance counts for a date range. Counts bookings whose session `starts_at` falls in the inclusive UTC day window (same bounds as `GET /sessions`). Default window is the last **14** gym-local days when `from` / `to` are omitted. Both must be sent together. Max range **92** days.
+
+**Query:** `from`, `to` (`YYYY-MM-DD`)
+
+**Response:**
+```json
+{
+  "ok": true,
+  "from": "2026-12-15",
+  "to": "2026-12-16",
+  "rowCount": 1,
+  "rows": [
+    {
+      "session_id": "uuid",
+      "starts_at": "2026-12-15T00:00:00.000Z",
+      "ends_at": "2026-12-15T01:00:00.000Z",
+      "session_label": "Gi Fundamentals",
+      "class_id": "uuid",
+      "cancelled_at": null,
+      "booked": 2,
+      "checked_in": 1,
+      "no_shows": 0,
+      "late_cancels": 1
+    }
+  ]
+}
+```
+
+`booked` is status `booked` only. Finance may read.
+
+**Errors:** `400` — `invalid_from`, `invalid_to`, `end_must_be_on_or_after_start`, `range_too_long`
+
+#### `GET /api/admin/scheduling-v2/reports/participants`
+
+Read-only per-participant totals for the same date range: `classes_attended` (status `attended`) and `credits_used` (`credit_state` `consumed`).
+
+**Query:** `from`, `to` (`YYYY-MM-DD`)
+
+**Response:** `{ "ok": true, "from", "to", "rowCount", "rows": [ { "participant_id", "full_name", "email", "classes_attended", "credits_used" } ] }`
+
+**Errors:** same as the session report.
+
 #### `GET /api/calendar/occurrences` (public)
 
 Read-only list of upcoming occurrences for the next **14** gym-local calendar days (`America/New_York`). No admin key. Inactive classes are omitted. Occurrences whose `ends_at` is already in the past are omitted. Spring-forward nonexistent wall times are skipped; fall-back repeats use the earlier (DST) instant.

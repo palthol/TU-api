@@ -126,7 +126,15 @@ Rollback (do not run against production unless an owner explicitly authorizes it
 - Check-in never blocks on a missing waiver. Waiver lookup errors fail-soft to `waiver_warning: true`.
 - Placeholders typically have no waiver and therefore warn.
 
-**Release 3 remaining after this slice:** SCH-9 attendance reports. The remaining `501 not_implemented` stubs (`class-types`, `instructors`, v2 session create/patch, calendar class-types/sessions, member bookings, member `/me`) stay stubbed unless they naturally belong to a later slice.
+## SCH-9 contract (this slice)
+
+- No migration. Read-only staff reports.
+- `GET /api/admin/scheduling-v2/reports/attendance?from=&to=` — per session: booked, checked in, no-shows, late cancels.
+- `GET /api/admin/scheduling-v2/reports/participants?from=&to=` — per participant: classes attended, credits used (`consumed`).
+- Inclusive `YYYY-MM-DD` window on `sessions.starts_at` (UTC day bounds, same as v2 session list). Default last 14 gym days. Max 92 days.
+- Finance may read. No writes.
+
+**Release 3 remaining after this slice:** none in this stack. The remaining `501 not_implemented` stubs (`class-types`, `instructors`, v2 session create/patch, calendar class-types/sessions, member bookings, member `/me`) stay stubbed. None of those belong to credits or reports.
 
 ## Stable error keys (reserved)
 
@@ -151,6 +159,10 @@ front-ends can rely on stable behavior:
 - `invalid_quantity`
 - `invalid_reason`
 - `invalid_week_start`
+- `invalid_from`
+- `invalid_to`
+- `range_too_long`
+- `end_must_be_on_or_after_start`
 
 ## Reserved migration timestamps (future PRs only)
 

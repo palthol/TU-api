@@ -3,7 +3,7 @@
  * Production targets are the caller's responsibility (assertNonProductionTargets).
  */
 
-import { nyCalendarDate } from '../../services/api/src/lib/gymTime.js';
+import { addDaysToIsoDate, nyCalendarDate } from '../../services/api/src/lib/gymTime.js';
 import { tuTestRunNote } from './tu-test-data.mjs';
 import { ensureFakePeople, seedSchedulingV2 } from './tu-test-schedule-seed.mjs';
 
@@ -65,6 +65,14 @@ export function buildAdminReadChecks({
           path: `/api/admin/scheduling-v2/bookings/${encodeURIComponent(bookingId)}/check-in`,
         }
       : null,
+    {
+      name: 'attendance-report',
+      path: `/api/admin/scheduling-v2/reports/attendance?from=${encodeURIComponent(nyCalendarDate())}&to=${encodeURIComponent(addDaysToIsoDate(nyCalendarDate(), 27))}`,
+    },
+    {
+      name: 'participant-report',
+      path: `/api/admin/scheduling-v2/reports/participants?from=${encodeURIComponent(nyCalendarDate())}&to=${encodeURIComponent(addDaysToIsoDate(nyCalendarDate(), 27))}`,
+    },
     {
       name: 'public-occurrences',
       path: '/api/calendar/occurrences',
@@ -242,6 +250,10 @@ export async function runAdminReadChecks({
         failures.push(
           `check-in-waiver-warning expected attended + waiver_warning=true, got status=${got.body?.booking?.status} waiver_warning=${got.body?.waiver_warning}`,
         );
+      }
+    } else if (check.name === 'attendance-report' || check.name === 'participant-report') {
+      if (!Array.isArray(got.body?.rows)) {
+        failures.push(`${check.name} missing rows array`);
       }
     } else if (check.name === 'class-credits-unlimited') {
       const credits = got.body?.credits;

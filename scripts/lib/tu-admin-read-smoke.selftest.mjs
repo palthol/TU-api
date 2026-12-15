@@ -43,6 +43,8 @@ assert.deepEqual(
     'bookings',
     'class-credits',
     'check-in-waiver-warning',
+    'attendance-report',
+    'participant-report',
     'class-credits-unlimited',
     'public-occurrences',
   ],
@@ -63,6 +65,8 @@ assert.ok(checks.find((c) => c.name === 'class-credits').path.includes(participa
 assert.ok(checks.find((c) => c.name === 'class-credits-unlimited').path.includes(unlimitedParticipantId));
 assert.equal(checks.find((c) => c.name === 'check-in-waiver-warning').method, 'POST');
 assert.ok(checks.find((c) => c.name === 'check-in-waiver-warning').path.includes(bookingId));
+assert.match(checks.find((c) => c.name === 'attendance-report').path, /reports\/attendance/);
+assert.match(checks.find((c) => c.name === 'participant-report').path, /reports\/participants/);
 assert.equal(checks.find((c) => c.name === 'public-occurrences').auth, false);
 assert.equal(checks.find((c) => c.name === 'public-occurrences').path, '/api/calendar/occurrences');
 assert.equal(checks.find((c) => c.name === 'generate-sessions-from-classes').method, 'POST');
