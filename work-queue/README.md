@@ -15,11 +15,15 @@ Doc map: `docs/README.md`. Historical checklists live in `docs/archive/`.
    **Cursor Cloud specific instructions**. Skip if already fast-forwarded.
 2. Read `docs/current-state.md` and this file.
 3. In `queue.json`, pick a task with `"status": "ready"` whose `depends_on` IDs are
-   all `"done"`. There is currently no `ready` task. Household billing
-   (`API-BILL-001`) is `in_progress` on `cursor/custom-household-billing` (no PR).
-   The September 2026 subscription backfill SQL (`API-OPS-002`) is
-   `needs_verification`. Enrollment-only CSV backfill tooling (`API-OPS-003`) is
-   `done`.
+   all `"done"`. There is currently no `ready` task. After Release 1 (clean
+   base), the next product slice is **Release 2**: auto-create `sessions` from
+   weekly `classes`, and a staff session list with seat counts. See
+   [docs/release-process.md](../docs/release-process.md) and
+   [docs/current-state.md](../docs/current-state.md). Household billing
+   (`API-BILL-001`) remains `in_progress` on `cursor/custom-household-billing`
+   (no PR) — do not treat it as `ready`. The September 2026 subscription
+   backfill SQL (`API-OPS-002`) is `needs_verification`. Enrollment-only CSV
+   backfill tooling (`API-OPS-003`) is `done`.
 4. Open `work-queue/tasks/<ID>.md`. If you cannot satisfy its constraints, stop.
 5. Copy `claims/TEMPLATE.md` to `claims/<ID>.md`. **If that path already exists,
    do not take the task.**
@@ -67,4 +71,4 @@ match that task's `status` in `queue.json`.
 | [API-OPS-003](tasks/API-OPS-003.md) | deployment | done | API-AUTO-003 | Enrollment-only subscription roster export + dry-run backfill CLI |
 | [API-SCHED-A0](tasks/API-SCHED-A0.md) | backend | done | API-AUTH-001, API-SCHED-001 | Scheduling v2 plan scaffolding (routers, time helpers, CORS parsing, tests) |
 
-Next candidate: household billing (`API-BILL-001`) on `cursor/custom-household-billing` — in progress, untracked by a PR, 5 commits ahead and 3 behind `develop`. Do not treat it as `ready`. September 2026 backfill SQL (`API-OPS-002`) needs verification (unmerged; not known whether it was applied). Production writes remain unauthorized. Live Stripe webhook registration and production `supabase db push` were not part of API-PAY-001.
+Next candidate: **Release 2** (stacked PRs, one feature each) — auto-create `sessions` from weekly `classes`, staff session list with seat counts. The seven `501 not_implemented` stubs stay stubbed unless the owner picks them. Household billing (`API-BILL-001`) on `cursor/custom-household-billing` remains in progress and untracked by a PR — do not treat it as `ready`. September 2026 backfill SQL (`API-OPS-002`) needs verification (unmerged; not known whether it was applied). Production writes remain unauthorized unless a task and the owner both say otherwise. Live Stripe webhook registration and production `supabase db push` were not part of API-PAY-001.
