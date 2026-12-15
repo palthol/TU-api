@@ -1,6 +1,6 @@
 # Database overview: what to expect and further optimizations
 
-Summary of repository schema and optional next steps. Obligation billing schema (`20260930063526` onward) is applied in production; obligation rows were not backfilled and the Worker cron list remains empty. See [recurring-billing-obligations.md](recurring-billing-obligations.md).
+Summary of repository schema and optional next steps. Obligation billing schema (`20260930063526` onward) is applied in production; obligation rows were not backfilled. The billing Worker is still **not deployed**; `wrangler.jsonc` now lists `0 12 * * *` for plan-based autocharge (BILL-1), not obligation generation. See [recurring-billing-obligations.md](recurring-billing-obligations.md).
 
 Corrective migration `20261003045729_serialize_subscription_enrollment.sql`
 preserves legacy enrollment and initial-charge contracts but adds a participant
@@ -35,7 +35,11 @@ Create participant and waiver (and related rows); query `view_waiver_documents` 
 - **Billing**
   - Create accounts, plans, subscriptions; create charges and payments manually or via your app.
   - **Monthly charge generation:** `generate_subscription_charges(dry_run)` (migration `20261201234420`, applied) bills active subscriptions from `next_charge_date` at the catalog plan price. Contract `term_end` / `billing_mode` (`monthly` or `upfront`) live on `subscriptions`. Unique `(subscription_id, period_start)` prevents double-charging a period. `charges.source` is `subscription` / `enrollment` / `manual` / `proration`. Nullable `billing_day` (`20261212114245`, applied) keeps calendar-month ends when null and uses anniversary clamp when 1–31. `generate_monthly_charges()` still reads only explicitly active `billing_obligations` (empty in production).
-  - **Worker cron:** the Cloudflare Worker source remains undeployed (`triggers.crons = []`). Obligation rows were not backfilled. See [design and remaining gates](recurring-billing-obligations.md).
+  - **Worker cron:** `workers/billing-cron/` now targets plan-based
+    `POST /api/admin/billing/autocharge-subscriptions` (`0 12 * * *` UTC in
+    config). The Worker is not deployed. The API no-ops until
+    `SUBSCRIPTION_AUTOCHARGE_ENABLED` is true. Obligation rows were not
+    backfilled. See [design and remaining gates](recurring-billing-obligations.md).
 
 - **Entitlements**
   - **View:** `participant_entitlement_status` — per participant, per entitlement: usage (sessions or minutes), credits, `has_availability`, `remaining`. Respects `reset_rule` (e.g. calendar week) and active `access_overrides`.
@@ -47,7 +51,7 @@ Create participant and waiver (and related rows); query `view_waiver_documents` 
 
 ### 1.3 What the DB does *not* do by itself
 
-- **Charge generation** — Plan recurrence: call `generate_subscription_charges()` or `POST /api/admin/billing/generate-subscription-charges`. Migration `20261201234420` (applied) schedules `pg_cron` job `generate_subscription_charges_daily` only when the extension is installed; local stacks without `pg_cron` skip it. Obligation `generate_monthly_charges()` is separate.
+- **Charge generation** — Plan recurrence: call `generate_subscription_charges()`, owner/finance `POST /api/admin/billing/generate-subscription-charges`, or the cron route `POST /api/admin/billing/autocharge-subscriptions` (off until `SUBSCRIPTION_AUTOCHARGE_ENABLED`). Migration `20261201234420` (applied) schedules `pg_cron` job `generate_subscription_charges_daily` only when the extension is installed; local stacks without `pg_cron` skip it. Obligation `generate_monthly_charges()` is separate.
 - **Other recurring cadences** — Obligations are monthly/USD only. The existing per-class attendance RPC remains separate.
 - **Payment collection** — Obligation generation records debt; it does not debit a card. Existing Stripe webhooks and manual payment recording use the same ledger.
 - **Public waiver submission** — Waiver tables stay admin-only at the RLS layer. Participants submit through `POST /api/waivers/submit`, which uses the API’s **service role**. Do not add anonymous RLS write policies unless that is an explicit product change.

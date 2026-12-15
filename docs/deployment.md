@@ -82,7 +82,8 @@ Names must match `services/api/.env.example`. Commit **names only**.
 | `SUPABASE_SECRET_KEY` | Server-only Supabase secret. Prefer the `sb_secret_` key. A legacy service_role JWT is also accepted here. |
 | `SUPABASE_SERVICE_ROLE_KEY` | Legacy service_role JWT. Read only when `SUPABASE_SECRET_KEY` is unset or blank. |
 | `ADMIN_API_KEY` | `x-admin-key` for `/api/admin/*` and admin PDF |
-| `CRON_SECRET` | Shared secret for Discord cron routes (`x-cron-secret`). Optional until a scheduler is enabled; required on **both** the API web service and the cron job once Discord cron is live |
+| `CRON_SECRET` | Shared secret for Discord cron routes and subscription autocharge (`x-cron-secret`). Optional until a scheduler is enabled; required on **both** the API web service and the Cloudflare Worker / Render cron job once those jobs are live |
+| `SUBSCRIPTION_AUTOCHARGE_ENABLED` | Kill switch for `POST /api/admin/billing/autocharge-subscriptions`. Unset/`false` (default) → 200 disabled no-op. Set `true` / `1` / `yes` / `on` to allow `generate_subscription_charges` writes from that route |
 | `DISCORD_WEBHOOK_URL` | Optional Discord webhook (read by the **API** service, not the cron job) |
 | `SLACK_WEBHOOK_URL` | Optional Slack webhook |
 | `CF_ACCESS_TEAM_DOMAIN` | Cloudflare Access team domain (viewer) |
@@ -109,7 +110,7 @@ Never commit secret values, webhook URLs with tokens, JWTs, or key material.
 | Production DB | Supabase project `jhxzecxkccqlgyazhsnb` |
 | API runtime host | Render service behind `api.templeunderground.com` |
 | Discord digest cron | Render **Cron Job** (Dashboard; not in this repo). Runbook below. |
-| Monthly-charge scheduler | Cloudflare Worker source at [`workers/billing-cron/`](../workers/billing-cron/); not deployed/configured. Daily billing runbook below. |
+| Subscription autocharge scheduler | Cloudflare Worker source at [`workers/billing-cron/`](../workers/billing-cron/) (`0 12 * * *` UTC in config). **Not deployed.** API no-ops until `SUBSCRIPTION_AUTOCHARGE_ENABLED=true`. Daily billing runbook below. |
 | Waiver UI | Sibling `TU-Signup` (`VITE_API_BASE_URL` → production API) |
 | Admin / receipts / waiver-viewer UIs | Sibling `admin` repo |
 | Marketing site | Sibling marketing repos |
@@ -117,44 +118,46 @@ Never commit secret values, webhook URLs with tokens, JWTs, or key material.
 Front-end apps should point at `https://api.templeunderground.com` (no trailing slash)
 for production API calls.
 
-## Daily monthly-charge scheduler
+## Daily subscription autocharge scheduler
 
-The repository has no Supabase Cron or `pg_cron` configuration. The selected
-production scheduler for monthly billing is a **Cloudflare Worker** that will
-invoke the protected billing endpoint daily. The Express API itself remains
-hosted on Render. This billing-worker decision does **not** change the separate
-Discord notification cron runbook below.
+The selected production scheduler for **plan-based** subscription charges is a
+**Cloudflare Worker** (`workers/billing-cron/`, `tu-billing-cron`) that POSTs
+`/api/admin/billing/autocharge-subscriptions` daily. The Express API remains on
+Render. This does **not** change the Discord digest Render Cron runbook below.
 
-**Current status (verified 2026-09-24):**
+**Current status (2026-12-15):**
 
-- Production Supabase has migrations
-  `20260921185003_complete_v1_subscription_charge_generation` and
-  `20260921221500_scope_monthly_charge_uniqueness` applied.
-- Cloudflare Worker source was added at `workers/billing-cron/` after this production audit; it is not deployed or configured.
-- Local migration `20260930063526` now implements payer obligations with custom amounts and anchored cycles; it has **not** been applied to production in this work.
-- Recurring generation now ignores legacy `automatic_billing_starts_at`; each new obligation starts as a draft and needs explicit activation. No obligations are backfilled by the migration.
-- Deployment remains gated on non-production Supabase/API integration and concurrency checks, operator reporting and enrollment-flow review, and explicit approval. Existing member billing boards/reminders exclude obligation charges. See [remaining gates](recurring-billing-obligations.md#deployment-gate--remaining-validation).
+- Plan recurrence RPC `generate_subscription_charges` is applied in production
+  (`20261201234420` / `20261212114245`).
+- Dedicated HTTP route is off by default (`SUBSCRIPTION_AUTOCHARGE_ENABLED` unset).
+- Worker source records cron `0 12 * * *` UTC. **No Cloudflare resource is
+  created from this repository change.** Owner deploy steps are in
+  [`workers/billing-cron/README.md`](../workers/billing-cron/README.md).
+- Obligation-era `POST /billing/generate-monthly-charges` still exists and is
+  **not** what the Worker calls.
 
 ### Cloudflare Worker
 
-The intended approved schedule is once daily at **12:00 UTC**. The checked-in cron list is empty, so it is currently disabled. Its endpoint is:
+Intended schedule: once daily at **12:00 UTC**. Endpoint:
 
-`POST https://api.templeunderground.com/api/admin/billing/generate-monthly-charges`
+`POST https://api.templeunderground.com/api/admin/billing/autocharge-subscriptions`
 
-Authentication is `x-cron-secret` using the same `CRON_SECRET` configured
-on the API. Do not place `ADMIN_API_KEY` in the Worker. The Worker only invokes
-the protected API; it does not connect to Supabase. Source, Wrangler configuration,
-setup, verification, and disable steps are in
-[`workers/billing-cron/README.md`](../workers/billing-cron/README.md).
+Authentication is `x-cron-secret` using `CRON_SECRET` on the API. Do not place
+`ADMIN_API_KEY` or a Supabase service-role key in the Worker. A disabled
+response (`disabled: true`, `created: 0`) is a successful no-op. Idempotency
+lives in `generate_subscription_charges` (unique `(subscription_id, period_start)`
+plus `next_charge_date` / `billing_day`).
 
-A zero-charge response (`created: 0`) is a successful run. The database RPC
-remains responsible for idempotency and deciding which explicit payer obligations are due;
-the Worker is only the scheduler/HTTP caller.
+**Owner settings to turn it on (names only):**
 
-Do **not** deploy or enable this Worker until the new migration and API are reviewed,
-non-production integration/concurrency checks pass, operator agreements and
-reporting are reviewed, and deployment is explicitly approved. No production
-migration, obligation activation, or scheduler configuration was performed here.
+1. Render API: `CRON_SECRET`, optional `DISCORD_WEBHOOK_URL`, then
+   `SUBSCRIPTION_AUTOCHARGE_ENABLED=true`.
+2. Cloudflare: deploy `tu-billing-cron` from `workers/billing-cron/` with secret
+   `CRON_SECRET`, var `API_BASE_URL`, trigger `0 12 * * *`.
+3. Optional: deploy the Worker first (disabled no-ops in logs), then set the flag.
+
+Do **not** deploy the Worker or set the flag from an agent run. No production
+schema change is required for this route.
 
 ## Discord notification cron (API-AUTO-002)
 
