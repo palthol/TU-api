@@ -61,6 +61,7 @@ pending SQL was not pushed.
 | `20261215130000_booking_staff_actors.sql` | `bookings.booked_by` / `cancelled_by` / `checked_in_by` / `no_show_by` uuid FKs to `staff_users`; text labels on `*_label`; RPC `p_staff_user_id` | booking create/cancel/check-in/no-show (applied in production) |
 | `20261215140000_class_credits.sql` | `gym_week_start`; `entitlement_credits.issued_by` / `week_start`; RPCs `class_credit_balance`, `adjust_class_credits` | `GET/POST /api/admin/scheduling-v2/participants/:id/credits` (needs owner OK before production apply) |
 | `20261215150000_booking_credit_holds.sql` | `bookings.credit_state`; hold at book/promote, consume at check-in, release on early cancel; `p_override` | booking create/cancel/check-in (needs owner OK before production apply) |
+| `20261215160000_late_cancel_no_show_credits.sql` | trigger `bookings_apply_credit_outcome`: late cancel and no-show consume a held credit | cancel / no-show (needs owner OK before production apply) |
 
 **Verification (2026-09-03):**
 

@@ -107,6 +107,7 @@ What the numbered files do:
 - **20261215130000** — booking staff UUID actors (`booked_by` / `cancelled_by` / `checked_in_by` / `no_show_by`) (applied)
 - **20261215140000** — class credits (`gym_week_start`, `entitlement_credits.issued_by` / `week_start`, `class_credit_balance`, `adjust_class_credits`) (in-repo; needs owner OK before production apply)
 - **20261215150000** — booking credit holds (`bookings.credit_state`, hold/consume/release, `p_override`) (in-repo; needs owner OK before production apply)
+- **20261215160000** — late cancel and no-show consume a held class credit (in-repo; needs owner OK before production apply)
 - **20260916174649** — atomic/idempotent `record_payment` RPC (applied)
 - **20260916225225** — payment processor reference fields (applied)
 - **20260921185003** — V1 subscription charge-generation safety and `automatic_billing_starts_at` (applied)

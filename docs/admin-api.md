@@ -1761,7 +1761,7 @@ Create a booking for a participant. Full sessions waitlist in FIFO order (HTTP 2
 
 #### `POST /api/admin/scheduling-v2/bookings/:bookingId/cancel`
 
-Cancel a booked or waitlisted row via `cancel_booking`. More than 3 elapsed hours before `starts_at` → `cancelled` and a held credit is **released**. At or inside 3 hours (including exactly 3h) → `late_cancelled` and the hold stays (SCH-7 consumes it). Both free the spot. A booked cancel auto-promotes the oldest waitlisted row that can hold a credit (people with none left stay waitlisted). A waitlist cancel does not. Repeat cancel is a no-op (`200` with the existing row, `promoted: null`). Attended and no-show rows return `not_booked`. Auto-promotion posts a first-name-only notice to `DISCORD_WEBHOOK_URL` (same helper as the daily digest). Missing webhook or Discord errors are fail-soft and do not change the HTTP result.
+Cancel a booked or waitlisted row via `cancel_booking`. More than 3 elapsed hours before `starts_at` → `cancelled` and a held credit is **released**. At or inside 3 hours (including exactly 3h) → `late_cancelled` and a held credit is **consumed**. Both free the spot. A booked cancel auto-promotes the oldest waitlisted row that can hold a credit (people with none left stay waitlisted). A waitlist cancel does not. Repeat cancel is a no-op (`200` with the existing row, `promoted: null`). Attended and no-show rows return `not_booked`. Auto-promotion posts a first-name-only notice to `DISCORD_WEBHOOK_URL` (same helper as the daily digest). Missing webhook or Discord errors are fail-soft and do not change the HTTP result.
 
 **Response:** `{ "ok": true, "booking": { ... }, "promoted": { ... } | null }`
 
@@ -1777,7 +1777,7 @@ Marks a booked row `attended` and **consumes** a held class credit (`credit_stat
 
 #### `POST /api/admin/scheduling-v2/bookings/:bookingId/no-show`
 
-Marks a booked row `no_show` at or after `starts_at`. Does not promote the waitlist. Repeat no-show is a no-op. Before start → `booking_closed`.
+Marks a booked row `no_show` at or after `starts_at` and **consumes** a held class credit. Does not promote the waitlist. Repeat no-show is a no-op. Before start → `booking_closed`.
 
 **Response:** `{ "ok": true, "booking": { ... } }`
 

@@ -103,14 +103,23 @@ Rollback (do not run against production unless an owner explicitly authorizes it
 - Migration `20261215150000_booking_credit_holds.sql` (needs owner OK before production apply).
 - `bookings.credit_state`: `none` | `held` | `consumed` | `released`.
 - Limited `booked` holds one credit of that session's kind for the session's Eastern week. Waitlist is `none` until promoted.
-- Check-in: `held` → `consumed`. Early cancel (`cancelled`, >3 elapsed hours): `held` → `released`. Late cancel and no-show keep `held` (SCH-7 consumes).
+- Check-in: `held` → `consumed`. Early cancel (`cancelled`, >3 elapsed hours): `held` → `released`. Late cancel and no-show consume (SCH-7).
 - `409 no_credit` when a limited participant has remaining 0 and `override` is not true. Override and access overrides book as `none`.
 - Auto-promotion skips waitlisted people who would be `no_credit`; they stay waitlisted. The next eligible person is promoted.
 - HTTP: `POST .../bookings` body `{ participant_id, override? }`. Roster rows include `credit_state`.
 
 Rollback (do not run against production unless an owner explicitly authorizes it): restore the SCH-5 `class_credit_spent` stub and the AUTH-2 booking RPC bodies, drop `bookings.credit_state`.
 
-**Release 3 remaining after this slice:** SCH-7 late-cancel/no-show consume, SCH-11 waiver warning, SCH-9 attendance reports. The remaining `501 not_implemented` stubs (`class-types`, `instructors`, v2 session create/patch, calendar class-types/sessions, member bookings, member `/me`) stay stubbed unless they naturally belong to a later slice.
+## SCH-7 contract (this slice)
+
+- Migration `20261215160000_late_cancel_no_show_credits.sql` (needs owner OK before production apply).
+- A held credit is **consumed** when status becomes `late_cancelled` or `no_show` (and still consumed on `attended`). Early `cancelled` still **releases**.
+- Implemented as `BEFORE UPDATE` trigger `bookings_apply_credit_outcome` so the AUTH-2 / SCH-6 RPC signatures stay put.
+- Remaining stays reduced after late cancel or no-show (`spent` includes `consumed`).
+
+Rollback (do not run against production unless an owner explicitly authorizes it): drop the trigger and function.
+
+**Release 3 remaining after this slice:** SCH-11 waiver warning, SCH-9 attendance reports. The remaining `501 not_implemented` stubs (`class-types`, `instructors`, v2 session create/patch, calendar class-types/sessions, member bookings, member `/me`) stay stubbed unless they naturally belong to a later slice.
 
 ## Stable error keys (reserved)
 
