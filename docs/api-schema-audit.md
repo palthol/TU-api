@@ -57,6 +57,7 @@ pending SQL was not pushed.
 | `20261212114236_subscription_enrollment_initial_payment.sql` | RPC `create_subscription_with_initial_payment(...)` wrapping `create_subscription` + `record_payment` | `POST /billing/subscriptions` optional `initial_payment` / `prepaid` + `next_charge_date` |
 | `20261212114242_invoice_sent_status.sql` | `invoices.status` allows `sent`; `invoices.sent_at` | `GET /billing/invoices?status=`, `POST /billing/invoices/:id/mark-sent`; listing/print payloads include `sent_at` |
 | `20261212114245_subscription_anniversary_billing.sql` | `subscriptions.billing_day`; anniversary `generate_subscription_charges`; prepaid RPC `p_billing_day` | `POST /billing/subscriptions` optional `billing_day`; `PATCH /billing/subscriptions/:id`; list/detail `billing_day` |
+| `20261215120000_generate_sessions_from_classes.sql` | unique `(class_id, starts_at)`; RPC `generate_sessions_from_classes` | `POST /api/admin/scheduling-v2/generate-sessions` (needs owner OK before production apply) |
 
 **Verification (2026-09-03):**
 

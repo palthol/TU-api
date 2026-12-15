@@ -38,6 +38,12 @@ export function buildAdminReadChecks({ participantId, sessionId }) {
     { name: 'classes', path: '/api/admin/scheduling-v2/classes' },
     { name: 'sessions', path: '/api/admin/scheduling/sessions' },
     {
+      name: 'generate-sessions-from-classes',
+      method: 'POST',
+      path: '/api/admin/scheduling-v2/generate-sessions',
+      body: {},
+    },
+    {
       name: 'bookings',
       path: `/api/admin/scheduling-v2/sessions/${encodeURIComponent(sessionId)}/bookings`,
     },
@@ -79,20 +85,23 @@ export async function seedAdminReadFixtures(supabase, { runId }) {
 /**
  * @param {{ apiBase: string, adminKey: string, path: string }} opts
  */
-export async function getAdminJson({ apiBase, adminKey, path }) {
+export async function getAdminJson({ apiBase, adminKey, path, method = 'GET', body }) {
   const url = `${apiBase}${path}`;
-  const res = await fetch(url, {
-    method: 'GET',
-    headers: { 'x-admin-key': adminKey },
-  });
-  const text = await res.text();
-  let body = null;
-  try {
-    body = text ? JSON.parse(text) : null;
-  } catch {
-    body = { parse_error: true, raw: text.slice(0, 300) };
+  const headers = { 'x-admin-key': adminKey };
+  const init = { method, headers };
+  if (body !== undefined) {
+    headers['content-type'] = 'application/json';
+    init.body = JSON.stringify(body);
   }
-  return { status: res.status, body, url };
+  const res = await fetch(url, init);
+  const text = await res.text();
+  let parsed = null;
+  try {
+    parsed = text ? JSON.parse(text) : null;
+  } catch {
+    parsed = { parse_error: true, raw: text.slice(0, 300) };
+  }
+  return { status: res.status, body: parsed, url };
 }
 
 export function describeReadFailure({ name, status, body, url }) {
@@ -125,7 +134,13 @@ export async function runAdminReadChecks({ apiBase, adminKey, participantId, ses
   const results = [];
 
   for (const check of checks) {
-    const got = await getAdminJson({ apiBase, adminKey, path: check.path });
+    const got = await getAdminJson({
+      apiBase,
+      adminKey,
+      path: check.path,
+      method: check.method,
+      body: check.body,
+    });
     results.push({ name: check.name, ...got });
     if (!isSuccessfulAdminRead(got)) {
       failures.push(describeReadFailure({ name: check.name, ...got }));

@@ -228,12 +228,12 @@ Full request/response contracts: [admin-api.md](./admin-api.md) § Scheduling.
 | `GET /api/admin/reporting/views/participant-entitlements` | Per-participant entitlement snapshot |
 | `POST /api/admin/billing/per-class/charge-from-attendance` | Creates charge **given** `attendance_record_id` |
 
-**Scheduling v2 (schema applied in production):** admin CRUD on `classes` via `/api/admin/scheduling-v2/classes`; admin CRUD on `session_content` via `/api/admin/scheduling-v2/sessions/:sessionId/content`; staff booking via `/api/admin/scheduling-v2/sessions/:sessionId/bookings` (create/cancel/check-in/no-show); public `GET /api/calendar/classes` lists active classes; public `GET /api/calendar/occurrences` expands the next 14 gym-local days and may attach `visibility=public` content only. `sessions.class_id` optionally links a scheduled session to a class. `members` content is stored and not served until member auth. Bookings attach to existing `sessions` rows; weekly occurrences are not auto-materialized (Release 2). Member self-booking stays stubbed (`501`).
+**Scheduling v2 (schema applied in production):** admin CRUD on `classes` via `/api/admin/scheduling-v2/classes`; admin CRUD on `session_content` via `/api/admin/scheduling-v2/sessions/:sessionId/content`; staff booking via `/api/admin/scheduling-v2/sessions/:sessionId/bookings` (create/cancel/check-in/no-show); public `GET /api/calendar/classes` lists active classes; public `GET /api/calendar/occurrences` expands the next 14 gym-local days and may attach `visibility=public` content only. `sessions.class_id` optionally links a scheduled session to a class. `members` content is stored and not served until member auth. Bookings attach to existing `sessions` rows. Staff may materialize weekly `classes` into `sessions` via `POST /api/admin/scheduling-v2/generate-sessions` (in-repo; production apply of `20261215120000` needs owner OK). Member self-booking stays stubbed (`501`).
 
 **Still missing (future):**
 
 - Scheduling v2 class-types / instructors as separate entities
-- Materializing weekly class occurrences into `sessions`
+- Staff session list with seat counts (Release 2 SCH-2)
 - Member self-booking (after A4)
 - Hard-delete of v1 sessions (by design, cancel is soft-only)
 
@@ -321,6 +321,7 @@ Core session + attendance CRUD is **done** (Tier 1). Remaining suggested routes:
 | `POST /api/admin/scheduling/templates` | **Create** recurring schedule templates |
 | `PATCH /api/admin/scheduling/templates/:id` | **Update** templates |
 | `POST /api/admin/scheduling/generate-sessions` | RPC wrapper: expand templates → `sessions` for date range |
+| `POST /api/admin/scheduling-v2/generate-sessions` | RPC wrapper: expand weekly `classes` → `sessions` for next 4 Eastern weeks |
 
 **Prerequisite data:** Participants (waiver path + merges), subscriptions/plans for entitlement checks, then sessions + attendance.
 

@@ -31,6 +31,7 @@ assert.deepEqual(
     'people-search',
     'classes',
     'sessions',
+    'generate-sessions-from-classes',
     'bookings',
   ],
 );
@@ -46,6 +47,11 @@ assert.ok(PGRST201_READ_PATHS.includes('/api/admin/billing/enrollment-board'));
 assert.ok(PGRST201_READ_PATHS.includes('/api/admin/billing/subscriptions/current'));
 assert.ok(checks.find((c) => c.name === 'subscriptions-current').path.includes(participantId));
 assert.ok(checks.find((c) => c.name === 'bookings').path.includes(sessionId));
+assert.equal(checks.find((c) => c.name === 'generate-sessions-from-classes').method, 'POST');
+assert.equal(
+  checks.find((c) => c.name === 'generate-sessions-from-classes').path,
+  '/api/admin/scheduling-v2/generate-sessions',
+);
 
 assert.equal(isSuccessfulAdminRead({ status: 200, body: { ok: true, rows: [] } }), true);
 assert.equal(isSuccessfulAdminRead({ status: 500, body: { ok: false, error: 'internal_error' } }), false);

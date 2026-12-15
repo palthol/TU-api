@@ -15,7 +15,8 @@ This repository owns the **backend** for scheduling. Front-ends live in sibling 
 - **A2 (landed)**: Eastern-time correctness in `generate_sessions` (America/New_York wall-clock → UTC with DST) and idempotent session cancel. No repair SOP: production has no generated sessions. See the A2 contract below.
 - **A3 (landed)**: `session_content` (staff notes + HTTPS video link + visibility: staff/members/public; default staff) attached to `sessions`. See the A3 contract below.
 - **A4**: member login via Terpsichora Supabase magic-link JWT (separate Supabase project from TU-api). Verify against Terpsichora JWKS/issuer configured by env.
-- **Staff booking (landed)**: staff-operated `bookings` on existing `sessions` rows. See the staff booking contract below. Weekly class occurrences are still expanded in the API and are not auto-materialized.
+- **Staff booking (landed)**: staff-operated `bookings` on existing `sessions` rows. See the staff booking contract below.
+- **SCH-1 (this slice)**: staff `POST /api/admin/scheduling-v2/generate-sessions` materializes active weekly `classes` into `sessions` for the next 4 Eastern weeks. Idempotent unique `(class_id, starts_at)`. No scheduler. Migration `20261215120000` needs owner OK before production apply.
 - **A5–A10**: follow-on lanes per the scheduling plan (defined in their task briefs). Member self-booking waits on A4.
 
 ## A1 contract (landed)
@@ -68,7 +69,7 @@ Full HTTP shapes: [admin-api.md](../admin-api.md) § Scheduling v2.
 
 ## Staff booking contract (landed)
 
-This slice books against **existing `sessions` rows**, not computed class occurrences. Staff create or generate a session (v1 `POST /api/admin/scheduling/sessions` or `generate_sessions`) and may set `class_id`. Materializing the 14-day occurrence list into `sessions` is a later generator; it is not required to store a booking once a session row exists.
+This slice books against **existing `sessions` rows**, not computed class occurrences. Staff create a session (v1 `POST /api/admin/scheduling/sessions`), expand templates (`generate_sessions`), or expand weekly classes (`POST /api/admin/scheduling-v2/generate-sessions`). Booking still requires a `sessions` row.
 
 - Migration `20261113190000_scheduling_v2_bookings.sql` (applied in production). Filename is after `20261113175150` and outside the reserved A4–A10 timestamps.
 - `public.bookings` links `session_id` + `participant_id`. Statuses: `booked`, `waitlisted`, `cancelled`, `late_cancelled`, `attended`, `no_show`. One active row per participant per session (`booked` / `waitlisted` / `attended` / `no_show`). Cancelled rows stay as history; the participant may rebook.
@@ -82,7 +83,7 @@ This slice books against **existing `sessions` rows**, not computed class occurr
 
 Rollback (do not run against production unless an owner explicitly authorizes it): drop the four RPCs and helpers, drop `public.bookings`, drop `sessions.capacity`, restore `preserve_session_cancelled_at` to the `20261113175150` body (no `capacity` compare).
 
-**Release 2 (next):** auto-create `sessions` from weekly `classes`, and a staff session list with seat counts. The seven `501 not_implemented` stubs (`class-types`, `instructors`, v2 `/sessions`, calendar class-types/sessions, member bookings, member `/me`) stay stubbed unless the owner picks them.
+**Release 2 remaining:** staff session list with seat counts (SCH-2). The seven `501 not_implemented` stubs (`class-types`, `instructors`, v2 `/sessions`, calendar class-types/sessions, member bookings, member `/me`) stay stubbed unless the owner picks them.
 
 ## Stable error keys (reserved)
 

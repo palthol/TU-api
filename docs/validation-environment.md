@@ -133,8 +133,8 @@ npm run tu-test:seed -- --count=2 --billing --schedule
 `--billing` needs `plan_definitions` row **Basic Group Plan** (`supabase/seed.sql`
 or an equivalent non-prod insert). `--schedule` writes `sessions.session_label`
 and `notes` with `tu-test-run:` so cleanup can find them. It also inserts two
-weekly `[TU-TEST]` classes, matching `schedule_templates`, `generate_sessions`
-for the next 14 days, extra fake people if fewer than 3, and bookings in
+weekly `[TU-TEST]` classes, `generate_sessions_from_classes` for the next
+4 Eastern weeks, extra fake people if fewer than 3, and bookings in
 `booked` (then checked-in / `attended`), a second `booked` seat, and
 `waitlisted` on a capacity-2 class. Cleanup removes those classes, templates,
 sessions, and bookings. Production hosts remain refused.

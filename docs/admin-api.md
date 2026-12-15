@@ -1496,13 +1496,13 @@ When `enforce_entitlement` is true (default), `present` rows call `can_attend_gr
 
 ### Scheduling v2 (`/api/admin/scheduling-v2/*` and public calendar)
 
-Class catalog, session content, and staff-operated booking. Migrations **`20261101100000`**, **`20261101101000`**, **`20261113175150`**, and **`20261113190000`** are applied in production (read-only check 2026-12-14). Class occurrences are still expanded in the API from weekly `classes` using America/New_York wall-clock (`gymTime`) and are **not** auto-materialized into `sessions` (Release 2). `session_content` and `bookings` attach to existing `sessions` rows. `sessions.class_id` optionally points at a class. `sessions.capacity` is an optional per-session seat cap; booking uses it when set, otherwise `classes.capacity`.
+Class catalog, session content, and staff-operated booking. Migrations **`20261101100000`**, **`20261101101000`**, **`20261113175150`**, and **`20261113190000`** are applied in production (read-only check 2026-12-14). Staff can materialize weekly `classes` into `sessions` for the next 4 Eastern weeks via `POST /api/admin/scheduling-v2/generate-sessions` (RPC `generate_sessions_from_classes`; needs owner OK before production apply of `20261215120000`). `session_content` and `bookings` attach to existing `sessions` rows. `sessions.class_id` optionally points at a class. `sessions.capacity` is an optional per-session seat cap; booking uses it when set, otherwise `classes.capacity`.
 
 Staff mutations follow the existing scheduling RBAC matrix (`owner`, `front_desk`). Finance may **read** classes, session content, and booking rosters and is **forbidden** on writes. Auth is the shared `requireAdmin` middleware: `x-admin-key` **or** cookie session; cookie mutations need `Origin` in `ADMIN_ALLOWED_ORIGINS`.
 
-`day_of_week` is ISO-8601 (`1` = Monday … `7` = Sunday). `start_time` is gym-local `HH:MM` or `HH:MM:SS` in **America/New_York**, the same clock as v1 `schedule_templates.start_time`. `recurrence` is `weekly` only. v2 occurrences are still expanded in the API and are not rows in `sessions`.
+`day_of_week` is ISO-8601 (`1` = Monday … `7` = Sunday). `start_time` is gym-local `HH:MM` or `HH:MM:SS` in **America/New_York**, the same clock as v1 `schedule_templates.start_time`. `recurrence` is `weekly` only. Public occurrences are still expanded from `classes`; staff generation writes matching `sessions` rows.
 
-Seven stub groups still return `501 not_implemented`: admin `scheduling-v2/class-types`, `scheduling-v2/instructors`, and `scheduling-v2/sessions` (including cancel); public `GET /api/calendar/class-types` and `GET /api/calendar/sessions`; member `GET/POST /api/member/bookings` and `GET /api/member/me`. Session **content** and **bookings** under an existing session id are implemented. Weekly auto-materialize and a staff session list with seat counts are Release 2.
+Seven stub groups still return `501 not_implemented`: admin `scheduling-v2/class-types`, `scheduling-v2/instructors`, and `scheduling-v2/sessions` (including cancel); public `GET /api/calendar/class-types` and `GET /api/calendar/sessions`; member `GET/POST /api/member/bookings` and `GET /api/member/me`. Session **content** and **bookings** under an existing session id are implemented. Staff session list with seat counts is later in Release 2.
 
 #### `GET /api/admin/scheduling-v2/classes`
 
@@ -1563,6 +1563,32 @@ Hard-deletes the catalog row. Bookings hang off `sessions`, not `classes`; delet
 **Response:** `{ "ok": true, "class": { ... } }` (deleted row)
 
 **Errors:** `400` — `invalid_class_id`; `404` — `class_not_found`
+
+#### `POST /api/admin/scheduling-v2/generate-sessions`
+
+Staff-only (owner / `front_desk`). Expands **active** weekly `classes` into `sessions` for the next **4** gym-local calendar days × 7 (`America/New_York`) via RPC `generate_sessions_from_classes` (`service_role` execute only). No scheduler. Optional `class_id` limits generation to one class. Optional `start` / `end` (`YYYY-MM-DD`) override the default window; both must be sent together. Inclusive range, max 28 calendar days.
+
+`session_label` is the class `name`. `class_id` and `capacity` are copied from the class. `starts_at` is class `start_time` interpreted as **America/New_York** wall-clock and stored in UTC (same `ny_wall_clock_to_utc` / `gymTime` rules as `generate_sessions`). Spring-forward nonexistent times are omitted and are not counted as skipped.
+
+Generating the same range twice does not create duplicates: unique `(class_id, starts_at)` (including cancelled sessions). Retry response: `created_count: 0` and `skipped_count` for already-present occurrences.
+
+**Body (JSON, all optional):**
+
+```json
+{
+  "start": "2026-06-01",
+  "end": "2026-06-28",
+  "class_id": "uuid optional"
+}
+```
+
+Omit `start` and `end` to use gym-today through gym-today + 27 days.
+
+**Response:** `{ "ok": true, "start", "end", "created_count", "skipped_count", "created": [ session rows ] }`
+
+**Errors:** `400` — `invalid_start`, `invalid_end`, `end_must_be_on_or_after_start`, `range_too_long`, `invalid_class_id`, `class_inactive`; `404` — `class_not_found`; `403` — `forbidden` (finance)
+
+Needs owner OK before production apply of migration `20261215120000_generate_sessions_from_classes.sql`.
 
 #### `GET /api/admin/scheduling-v2/session-content`
 
