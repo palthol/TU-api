@@ -215,6 +215,7 @@ CI job: "admin-read smoke (local Supabase)".`);
   const runId = crypto.randomUUID().slice(0, 8);
   const fixtures = await seedAdminReadFixtures(supabase, { runId });
   const participantId = fixtures.people[0].participantId;
+  const unlimitedParticipantId = fixtures.people[1].participantId;
   const sessionId = fixtures.scheduling.sessionId;
   console.log(`seeded runId=${runId} participant=${participantId} session=${sessionId}`);
 
@@ -241,6 +242,7 @@ CI job: "admin-read smoke (local Supabase)".`);
       adminKey,
       participantId,
       sessionId,
+      unlimitedParticipantId,
       supabase,
     });
 

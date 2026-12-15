@@ -5,6 +5,7 @@ import {
   listIsoDatesInclusive,
   nyCalendarDate,
   nyWallClockToUtc,
+  nyWeekStart,
 } from './gymTime.js';
 
 describe('gymTime (America/New_York)', () => {
@@ -46,6 +47,12 @@ describe('gymTime (America/New_York)', () => {
       '2026-11-07',
       '2026-11-08',
     ]);
+  });
+
+  it('returns the Eastern Monday for the gym week', () => {
+    expect(nyWeekStart(new Date('2026-12-15T17:00:00.000Z'))).toBe('2026-12-14');
+    expect(nyWeekStart(new Date('2026-12-14T05:00:00.000Z'))).toBe('2026-12-14');
+    expect(nyWeekStart(new Date('2026-12-14T04:30:00.000Z'))).toBe('2026-12-07');
   });
 });
 

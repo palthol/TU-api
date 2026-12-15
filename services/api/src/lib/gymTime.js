@@ -164,6 +164,12 @@ export function nyCalendarDate(date = new Date()) {
   return formatIsoDate(readZonedParts(date, NY_TZ));
 }
 
+/** ISO Monday (YYYY-MM-DD) of the America/New_York week containing `date`. */
+export function nyWeekStart(date = new Date()) {
+  const iso = nyCalendarDate(date);
+  return addDaysToIsoDate(iso, 1 - isoWeekdayFromIsoDate(iso));
+}
+
 export function addDaysToIsoDate(value, days) {
   const parsed = parseIsoDate(value);
   if (!parsed) throw new TypeError('invalid_date');

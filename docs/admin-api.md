@@ -1496,7 +1496,7 @@ When `enforce_entitlement` is true (default), `present` rows call `can_attend_gr
 
 ### Scheduling v2 (`/api/admin/scheduling-v2/*` and public calendar)
 
-Class catalog, session content, and staff-operated booking. Migrations **`20261101100000`**, **`20261101101000`**, **`20261113175150`**, and **`20261113190000`** are applied in production (read-only check 2026-12-14). Staff can materialize weekly `classes` into `sessions` for the next 4 Eastern weeks via `POST /api/admin/scheduling-v2/generate-sessions` (RPC `generate_sessions_from_classes`; needs owner OK before production apply of `20261215120000`). `session_content` and `bookings` attach to existing `sessions` rows. `sessions.class_id` optionally points at a class. `sessions.capacity` is an optional per-session seat cap; booking uses it when set, otherwise `classes.capacity`.
+Class catalog, session content, and staff-operated booking. Migrations **`20261101100000`**, **`20261101101000`**, **`20261113175150`**, **`20261113190000`**, **`20261215120000`**, and **`20261215130000`** are applied in production. Staff can materialize weekly `classes` into `sessions` for the next 4 Eastern weeks via `POST /api/admin/scheduling-v2/generate-sessions` (RPC `generate_sessions_from_classes`). `session_content` and `bookings` attach to existing `sessions` rows. `sessions.class_id` optionally points at a class. `sessions.capacity` is an optional per-session seat cap; booking uses it when set, otherwise `classes.capacity`. Class credits (SCH-5) reuse `plan_entitlements` + `entitlement_credits`; migration `20261215140000` needs owner OK before production apply.
 
 Staff mutations follow the existing scheduling RBAC matrix (`owner`, `front_desk`). Finance may **read** classes, session content, and booking rosters and is **forbidden** on writes. Auth is the shared `requireAdmin` middleware: `x-admin-key` **or** cookie session; cookie mutations need `Origin` in `ADMIN_ALLOWED_ORIGINS`.
 
@@ -1588,7 +1588,7 @@ Omit `start` and `end` to use gym-today through gym-today + 27 days.
 
 **Errors:** `400` — `invalid_start`, `invalid_end`, `end_must_be_on_or_after_start`, `range_too_long`, `invalid_class_id`, `class_inactive`; `404` — `class_not_found`; `403` — `forbidden` (finance)
 
-Needs owner OK before production apply of migration `20261215120000_generate_sessions_from_classes.sql`.
+Migration `20261215120000_generate_sessions_from_classes.sql` is applied in production.
 
 #### `GET /api/admin/scheduling-v2/sessions`
 
@@ -1700,7 +1700,7 @@ Hard-deletes the content row. The session remains.
 
 `members` is stored and visible on these staff routes. No member API serves it until lane A4.
 
-Booking RPCs (`book_session`, `cancel_booking`, `check_in_booking`, `mark_booking_no_show`) are `service_role` execute-only. They lock the session row. Credits and charges are **not** written; statuses are the later hook. Staff-key callers also pass `p_staff_user_id` (`staff_users.id`) so `booked_by` / `cancelled_by` / `checked_in_by` / `no_show_by` store the UUID. Shared `ADMIN_API_KEY` and cookie sessions leave those UUID columns null. JSON `created_by` / `cancelled_by` / `checked_in_by` / `no_show_by` stay text actor labels; JSON `booked_by` is the staff UUID or `null`. Migration `20261215130000_booking_staff_actors.sql` needs owner OK before production apply.
+Booking RPCs (`book_session`, `cancel_booking`, `check_in_booking`, `mark_booking_no_show`) are `service_role` execute-only. They lock the session row. SCH-5 does not hold or consume credits on booking yet; later slices (SCH-6/SCH-7) attach holds to these statuses. Staff-key callers also pass `p_staff_user_id` (`staff_users.id`) so `booked_by` / `cancelled_by` / `checked_in_by` / `no_show_by` store the UUID. Shared `ADMIN_API_KEY` and cookie sessions leave those UUID columns null. JSON `created_by` / `cancelled_by` / `checked_in_by` / `no_show_by` stay text actor labels; JSON `booked_by` is the staff UUID or `null`. Migration `20261215130000_booking_staff_actors.sql` is applied in production.
 
 #### `GET /api/admin/scheduling-v2/sessions/:sessionId/bookings`
 
@@ -1781,6 +1781,52 @@ Marks a booked row `no_show` at or after `starts_at`. Does not promote the waitl
 **Response:** `{ "ok": true, "booking": { ... } }`
 
 **Errors:** `400` — `invalid_booking_id`; `404` — `booking_not_found`; `409` — `not_booked`, `booking_closed`
+
+#### `GET /api/admin/scheduling-v2/participants/:participantId/credits`
+
+Current class-credit snapshot for one participant. 1 credit = 1 class. Unlimited matching group entitlements never use credits (`mode: "unlimited"`, `remaining: null`). Limited weekly quantity comes from `plan_entitlements` (`calendar_week`, Monday). The gym week is the America/New_York Monday, not UTC `date_trunc('week')`.
+
+**Query:** optional `session_id` (uuid) to pick weekday vs open-mat kind from that session; optional `week_start` (`YYYY-MM-DD`, Eastern Monday, noon Eastern used as `p_at`). Default is the current gym week and weekday kind.
+
+**Response:**
+```json
+{
+  "ok": true,
+  "credits": {
+    "participant_id": "uuid",
+    "week_start": "2026-12-14",
+    "kind": "weekday",
+    "mode": "limited",
+    "weekly_limit": 1,
+    "adjustments": 0,
+    "held": 0,
+    "consumed": 0,
+    "spent": 0,
+    "remaining": 1,
+    "entitlement_id": "uuid",
+    "applies_to": "weekday",
+    "access_override": false
+  }
+}
+```
+
+`mode` is `limited`, `unlimited`, or `none`. `held` / `consumed` stay 0 until SCH-6. `access_override` is true when an `access_overrides` row is still in force; this slice does not skip credit rules yet. Affiliate money RPCs (`apply_credits_to_account`, `get_referrer_credit_balance`) are unrelated.
+
+**Errors:** `400` — `invalid_participant_id`, `invalid_session_id`, `invalid_week_start`; `404` — `participant_not_found`, `session_not_found`
+
+#### `POST /api/admin/scheduling-v2/participants/:participantId/credits/adjust`
+
+Staff grant or deduction on the existing `entitlement_credits` ledger. Quantity is a non-zero signed integer. Reason is required (trimmed, 1–500). Week-scoped adjustments reset the following Eastern Monday. Omit `week_start` to use the current gym week. A null `week_start` is not accepted on HTTP (always week-scoped); rolling bonuses stay a database-only option.
+
+**Body:** `{ "quantity": 1, "reason": "makeup class", "week_start": "2026-12-14" }`
+
+**Response:** `{ "ok": true, "adjustment": { "id", "participant_id", "quantity", "reason", "week_start", "issued_at", "issued_by" }, "credits": { ...same as GET... } }`
+
+`issued_by` is `staff_users.id` when a staff key called (AUTH-2). Shared `ADMIN_API_KEY` and cookie sessions leave it null. Finance is read-only (`403 forbidden`).
+
+**Errors:** `400` — `invalid_participant_id`, `invalid_quantity`, `invalid_reason`, `invalid_week_start`; `404` — `participant_not_found`; `403` — `forbidden`
+
+Needs owner OK before production apply of migration `20261215140000_class_credits.sql`.
 
 #### `GET /api/calendar/occurrences` (public)
 
