@@ -31,6 +31,7 @@ assert.deepEqual(
     'people-search',
     'classes',
     'sessions',
+    'v2-sessions',
     'generate-sessions-from-classes',
     'bookings',
   ],

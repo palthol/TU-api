@@ -14,6 +14,7 @@ export const STATIC_ADMIN_READ_PATHS = Object.freeze([
   '/api/admin/billing/people',
   '/api/admin/scheduling-v2/classes',
   '/api/admin/scheduling/sessions',
+  '/api/admin/scheduling-v2/sessions',
 ]);
 
 export const PGRST201_READ_PATHS = Object.freeze([
@@ -37,6 +38,7 @@ export function buildAdminReadChecks({ participantId, sessionId }) {
     { name: 'people-search', path: '/api/admin/participants/search?q=TU-TEST' },
     { name: 'classes', path: '/api/admin/scheduling-v2/classes' },
     { name: 'sessions', path: '/api/admin/scheduling/sessions' },
+    { name: 'v2-sessions', path: '/api/admin/scheduling-v2/sessions' },
     {
       name: 'generate-sessions-from-classes',
       method: 'POST',

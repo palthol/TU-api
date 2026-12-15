@@ -13,7 +13,7 @@ const STATUS_RANK = {
   late_cancelled: 5,
 };
 
-const OCCUPYING_STATUSES = new Set(['booked', 'attended', 'no_show']);
+export const OCCUPYING_STATUSES = new Set(['booked', 'attended', 'no_show']);
 
 function actorLabel(req) {
   const label = req.staff?.actorLabel;
@@ -54,7 +54,7 @@ function sortRoster(rows) {
   });
 }
 
-function effectiveCapacity(session, classRow) {
+export function effectiveCapacity(session, classRow) {
   if (session?.capacity != null) return session.capacity;
   if (classRow?.capacity != null) return classRow.capacity;
   return null;

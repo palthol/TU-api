@@ -233,7 +233,7 @@ Full request/response contracts: [admin-api.md](./admin-api.md) § Scheduling.
 **Still missing (future):**
 
 - Scheduling v2 class-types / instructors as separate entities
-- Staff session list with seat counts (Release 2 SCH-2)
+- Public occurrence `session_id` and open spots (Release 2 SCH-3)
 - Member self-booking (after A4)
 - Hard-delete of v1 sessions (by design, cancel is soft-only)
 

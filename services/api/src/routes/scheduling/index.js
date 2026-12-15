@@ -18,7 +18,7 @@ export function createAdminSchedulingV2Router({ supabase } = {}) {
   registerAdminSchedulingV2InstructorRoutes(router);
   registerAdminSchedulingV2ClassRoutes(router, { supabase });
   registerAdminSchedulingV2GenerateSessionRoutes(router, { supabase });
-  registerAdminSchedulingV2SessionRoutes(router);
+  registerAdminSchedulingV2SessionRoutes(router, { supabase });
   registerAdminSchedulingV2SessionContentRoutes(router, { supabase });
   registerAdminSchedulingV2BookingRoutes(router, { supabase });
   return router;

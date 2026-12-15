@@ -1502,7 +1502,7 @@ Staff mutations follow the existing scheduling RBAC matrix (`owner`, `front_desk
 
 `day_of_week` is ISO-8601 (`1` = Monday … `7` = Sunday). `start_time` is gym-local `HH:MM` or `HH:MM:SS` in **America/New_York**, the same clock as v1 `schedule_templates.start_time`. `recurrence` is `weekly` only. Public occurrences are still expanded from `classes`; staff generation writes matching `sessions` rows.
 
-Seven stub groups still return `501 not_implemented`: admin `scheduling-v2/class-types`, `scheduling-v2/instructors`, and `scheduling-v2/sessions` (including cancel); public `GET /api/calendar/class-types` and `GET /api/calendar/sessions`; member `GET/POST /api/member/bookings` and `GET /api/member/me`. Session **content** and **bookings** under an existing session id are implemented. Staff session list with seat counts is later in Release 2.
+Seven stub groups still return `501 not_implemented`: admin `scheduling-v2/class-types`, `scheduling-v2/instructors`, and v2 session **create/patch**; public `GET /api/calendar/class-types` and `GET /api/calendar/sessions`; member `GET/POST /api/member/bookings` and `GET /api/member/me`. Session **list**, **cancel**, **content**, and **bookings** under a session id are implemented.
 
 #### `GET /api/admin/scheduling-v2/classes`
 
@@ -1589,6 +1589,64 @@ Omit `start` and `end` to use gym-today through gym-today + 27 days.
 **Errors:** `400` — `invalid_start`, `invalid_end`, `end_must_be_on_or_after_start`, `range_too_long`, `invalid_class_id`, `class_inactive`; `404` — `class_not_found`; `403` — `forbidden` (finance)
 
 Needs owner OK before production apply of migration `20261215120000_generate_sessions_from_classes.sql`.
+
+#### `GET /api/admin/scheduling-v2/sessions`
+
+Staff session list with seat counts. Default window is the next **14** gym-local calendar days when `start` / `end` are omitted. Both `start` and `end` must be sent together (`YYYY-MM-DD`). Bounds are UTC day start/end on `starts_at`, matching v1 `GET /api/admin/scheduling/sessions`. Cancelled sessions are omitted unless `include_cancelled=true`.
+
+**Query:** `start`, `end`, `include_cancelled=true`, `limit` (default 50, max 200, clamped), `offset` (default 0)
+
+**Response:**
+
+```json
+{
+  "ok": true,
+  "start": "2026-06-01",
+  "end": "2026-06-14",
+  "limit": 50,
+  "offset": 0,
+  "rowCount": 1,
+  "rows": [
+    {
+      "id": "uuid",
+      "starts_at": "2026-06-01T23:00:00.000Z",
+      "ends_at": "2026-06-02T00:00:00.000Z",
+      "session_label": "Class 1",
+      "schedule_template_id": null,
+      "class_id": "uuid",
+      "notes": null,
+      "cancelled_at": null,
+      "created_at": "2026-05-01T00:00:00.000Z",
+      "updated_at": "2026-05-01T00:00:00.000Z",
+      "capacity": 16,
+      "booked_count": 10,
+      "occupied_count": 12,
+      "open_count": 4,
+      "waitlist_count": 3
+    }
+  ]
+}
+```
+
+`capacity` is `sessions.capacity` or, if that is null, `classes.capacity`. `occupied_count` is `booked` + `attended` + `no_show`. `booked_count` is status `booked` only. `open_count` is `max(0, capacity - occupied_count)` or `null` when capacity is unset.
+
+**Errors:** `400` — `invalid_pagination`, `invalid_start`, `invalid_end`, `end_must_be_on_or_after_start`
+
+#### `GET /api/admin/scheduling-v2/sessions/:sessionId`
+
+**Response:** `{ "ok": true, "session": { ... } }` (same session object as the list row)
+
+**Errors:** `400` — `invalid_session_id`; `404` — `session_not_found`
+
+#### `POST /api/admin/scheduling-v2/sessions/:sessionId/cancel`
+
+Soft-cancel via RPC `cancel_session`. Repeat cancel is a no-op (`already_cancelled: true`, original `cancelled_at`). Finance is forbidden.
+
+**Response:** `{ "ok": true, "already_cancelled": false, "session": { ... } }`
+
+**Errors:** `400` — `invalid_session_id`; `404` — `session_not_found`; `403` — `forbidden`
+
+`POST /api/admin/scheduling-v2/sessions` and `PATCH /api/admin/scheduling-v2/sessions/:sessionId` stay `501 not_implemented`. Create/patch remain on v1 `/api/admin/scheduling/sessions`.
 
 #### `GET /api/admin/scheduling-v2/session-content`
 

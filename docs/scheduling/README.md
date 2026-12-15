@@ -49,7 +49,7 @@ Full HTTP shapes: [admin-api.md](../admin-api.md) § Scheduling v2.
 - One `session_content` row per `sessions` row (`on delete cascade`). Columns: `notes` (staff-authored, distinct from `sessions.notes`), `video_url` (absolute `https` URL or null), `visibility` (`staff` | `members` | `public`, default `staff`).
 - RLS is enabled. Table privileges are `service_role` only, matching `classes`. An authenticated admin policy is present and does not grant `anon` or `authenticated`.
 - `http`, other schemes, whitespace, and URLs with userinfo fail the check constraint. The API normalizes a leading `HTTPS://` to `https://` and returns `invalid_video_url` before insert.
-- Admin (existing `requireAdmin` gate and scheduling RBAC): `GET /api/admin/scheduling-v2/session-content`, `GET/POST/PATCH/DELETE /api/admin/scheduling-v2/sessions/:sessionId/content`. v2 session stubs (`/sessions`, cancel) stay `501`.
+- Admin (existing `requireAdmin` gate and scheduling RBAC): `GET /api/admin/scheduling-v2/session-content`, `GET/POST/PATCH/DELETE /api/admin/scheduling-v2/sessions/:sessionId/content`. v2 `GET /sessions` (seat counts) and `POST /sessions/:sessionId/cancel` are implemented; create/patch stay `501`.
 - Missing session → `session_not_found`. Missing content on a real session → `content_not_found`. A second create → `already_exists`.
 - `members` is stored and returned to staff. It is not served on any member route (A4). The public calendar reads `visibility = public` only.
 - `GET /api/calendar/occurrences` adds `content` (`notes`, `video_url`, `visibility: "public"`) when exactly one non-cancelled session shares that occurrence's UTC `starts_at` and its `session_label` equals the class `name`. Staff content, members content, cancelled sessions, and ambiguous matches are omitted (no `content` key). Optional Bearer auth does not unlock `members`.
@@ -63,7 +63,7 @@ Full HTTP shapes: [admin-api.md](../admin-api.md) § Scheduling v2.
 - RLS on `classes` stays enabled. Table privileges are `service_role` only, matching `session_content`. The authenticated `admin_all_classes` policy does not grant `anon` or `authenticated`.
 - `preserve_session_cancelled_at` treats `class_id` as an other-column edit. Linking a cancelled session still applies and does not move `cancelled_at`.
 - Admin CRUD stays on the existing gate: `GET/POST /api/admin/scheduling-v2/classes`, `GET/PATCH/DELETE /api/admin/scheduling-v2/classes/:classId`. `description` is optional (trimmed, 1–2000, blank stores null).
-- The persisted session link is on the existing v1 session routes (`POST` / `PATCH /api/admin/scheduling/sessions`). `class_id` is optional. Omitting it leaves current create behavior, with `class_id: null` on the response. v2 `/sessions` stubs stay `501`.
+- The persisted session link is on the existing v1 session routes (`POST` / `PATCH /api/admin/scheduling/sessions`). `class_id` is optional. Omitting it leaves current create behavior, with `class_id: null` on the response. v2 list/cancel are implemented; create/patch stay `501`.
 - Public: `GET /api/calendar/classes` lists active classes only. It uses the same rate-limit env knobs as occurrences, with a separate counter.
 - This migration is applied in production.
 
@@ -77,13 +77,13 @@ This slice books against **existing `sessions` rows**, not computed class occurr
 - `book_session`, `cancel_booking`, `check_in_booking`, and `mark_booking_no_show` are `service_role` execute-only. They lock the session row so concurrent books and cancel+promote do not overfill. This slice writes **no charges and no credit holds**. Statuses are the later hook: booked/promoted → hold, attended → consume, cancelled → release, late_cancelled / no_show → penalty or consume.
 - Cancel more than 3 **elapsed** hours before `starts_at` is `cancelled`. At or inside 3 hours (including exactly 3h) is `late_cancelled`. Both free the spot. `starts_at` is timestamptz, so DST is already encoded; do not subtract gym-local wall-clock hours. Cancelling a booked row auto-promotes the oldest waitlisted row. Cancelling a waitlisted row does not.
 - Check-in marks `attended`. No-show is allowed at or after `starts_at` and does not promote the waitlist.
-- Admin (existing `requireAdmin` gate and scheduling RBAC: owner and `front_desk` write, `finance` read-only): `GET/POST /api/admin/scheduling-v2/sessions/:sessionId/bookings`, `POST /api/admin/scheduling-v2/bookings/:bookingId/cancel`, `.../check-in`, `.../no-show`. No public or member booking routes. v2 `/sessions` stubs stay `501`. Optional `sessions.capacity` is accepted on the existing v1 session create/patch.
+- Admin (existing `requireAdmin` gate and scheduling RBAC: owner and `front_desk` write, `finance` read-only): `GET /api/admin/scheduling-v2/sessions`, `POST .../sessions/:sessionId/cancel`, `GET/POST /api/admin/scheduling-v2/sessions/:sessionId/bookings`, `POST /api/admin/scheduling-v2/bookings/:bookingId/cancel`, `.../check-in`, `.../no-show`. No public or member booking routes. v2 session create/patch stay `501`. Optional `sessions.capacity` is accepted on the existing v1 session create/patch.
 - RLS on `bookings` matches `session_content`: enabled, `service_role` DML only, authenticated admin policy does not grant `anon` or `authenticated`.
 - This migration is applied in production.
 
 Rollback (do not run against production unless an owner explicitly authorizes it): drop the four RPCs and helpers, drop `public.bookings`, drop `sessions.capacity`, restore `preserve_session_cancelled_at` to the `20261113175150` body (no `capacity` compare).
 
-**Release 2 remaining:** staff session list with seat counts (SCH-2). The seven `501 not_implemented` stubs (`class-types`, `instructors`, v2 `/sessions`, calendar class-types/sessions, member bookings, member `/me`) stay stubbed unless the owner picks them.
+**Release 2 remaining:** public 14-day schedule open spots + session id (SCH-3). The remaining `501 not_implemented` stubs (`class-types`, `instructors`, v2 session create/patch, calendar class-types/sessions, member bookings, member `/me`) stay stubbed unless the owner picks them.
 
 ## Stable error keys (reserved)
 
