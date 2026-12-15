@@ -1,0 +1,63 @@
+/**
+ * Offline checks for the admin-read smoke route list. No network. No production writes.
+ */
+import assert from 'node:assert/strict';
+import {
+  PGRST201_READ_PATHS,
+  STATIC_ADMIN_READ_PATHS,
+  buildAdminReadChecks,
+  describeReadFailure,
+  isSuccessfulAdminRead,
+} from './tu-admin-read-smoke.mjs';
+
+const participantId = '11111111-1111-4111-8111-111111111111';
+const sessionId = '22222222-2222-4222-8222-222222222222';
+const checks = buildAdminReadChecks({ participantId, sessionId });
+const names = checks.map((c) => c.name);
+
+assert.deepEqual(
+  names,
+  [
+    'enrollment-board',
+    'subscriptions-current',
+    'plans',
+    'invoices',
+    'people',
+    'people-search',
+    'classes',
+    'sessions',
+    'bookings',
+  ],
+);
+
+for (const path of STATIC_ADMIN_READ_PATHS) {
+  assert.ok(
+    checks.some((c) => c.path === path),
+    `missing static path ${path}`,
+  );
+}
+
+assert.ok(PGRST201_READ_PATHS.includes('/api/admin/billing/enrollment-board'));
+assert.ok(PGRST201_READ_PATHS.includes('/api/admin/billing/subscriptions/current'));
+assert.ok(checks.find((c) => c.name === 'subscriptions-current').path.includes(participantId));
+assert.ok(checks.find((c) => c.name === 'bookings').path.includes(sessionId));
+
+assert.equal(isSuccessfulAdminRead({ status: 200, body: { ok: true, rows: [] } }), true);
+assert.equal(isSuccessfulAdminRead({ status: 500, body: { ok: false, error: 'internal_error' } }), false);
+assert.equal(
+  isSuccessfulAdminRead({
+    status: 200,
+    body: { ok: true, code: 'PGRST201' },
+  }),
+  false,
+);
+
+const described = describeReadFailure({
+  name: 'enrollment-board',
+  status: 500,
+  url: 'http://127.0.0.1/api/admin/billing/enrollment-board',
+  body: { ok: false, error: 'internal_error', dbError: { code: 'PGRST201' } },
+});
+assert.match(described, /PGRST201/);
+
+console.log('tu-admin-read-smoke.selftest: ok');

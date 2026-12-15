@@ -22,6 +22,7 @@ Read in this order for day-to-day work:
 | [use-guide.md](./use-guide.md) | Operator setup and day-to-day |
 | [subscription-backfill.md](./subscription-backfill.md) | Dry-run roster export and enrollment-only backfill CLI |
 | [deployment.md](./deployment.md) | API host, platform, health, CORS, env names |
+| [release-process.md](./release-process.md) | Stacked feature PRs, owner merge order, `develop`→`main`, prod migrations |
 | [validation-environment.md](./validation-environment.md) | Local/non-prod validation: who may write, seed, cleanup |
 | [database-overview.md](./database-overview.md) | Schema map |
 

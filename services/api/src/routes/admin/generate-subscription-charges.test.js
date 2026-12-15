@@ -226,7 +226,7 @@ describe('POST /api/admin/billing/generate-subscription-charges', () => {
     const sql = readFileSync(
       join(
         dirname(fileURLToPath(import.meta.url)),
-        '../../../../../supabase/migrations/20261211200000_subscription_anniversary_billing.sql',
+        '../../../../../supabase/migrations/20261212114245_subscription_anniversary_billing.sql',
       ),
       'utf8',
     );

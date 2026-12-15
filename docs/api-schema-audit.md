@@ -13,7 +13,7 @@ columns, check constraints) cross-checked against every route in
 > This is the authoritative API repo. The `admin/` repo's `services/api` scaffold was
 > retired in favor of this service — do not re-introduce a second backend.
 >
-> **Status note (2026-09-24):** migration-state statements below are historical evidence from the audit date. Production now has all repository migrations through `20260921221500` applied. Use `current-state.md` for current operational status. In-repo scheduling v2 `classes` (`20261101100000`), Eastern cancel (`20261101100500`), `session_content` (`20261101101000`), the class description / `sessions.class_id` link (`20261113175150`), staff bookings (`20261113190000`), and placeholder participants (`20261124120000`) are **not** production-applied. Production `jhxzecxkccqlgyazhsnb` is paused and must not be unpaused or written.
+> **Status note (2026-12-15):** production `schema_migrations` (read-only, 2026-12-14) lists every repository migration through `20261212114245`, including scheduling v2, placeholders, billing ledger, recurrence, prepaid enrollment, invoice `sent`, and anniversary billing. The project is **not** paused. Use [current-state.md](./current-state.md) for operational status. Historical audit paragraphs below stay as 2026-09 evidence.
 
 ---
 
@@ -39,7 +39,7 @@ Remaining work is **operational smoke-testing** (finance, scheduling, subscripti
 timestamped migration **`20260608191715`**. The repo now uses that same version
 prefix for the marketing-lead name split. Later files `20260914150818` (waiver
 idempotency, formerly `0022`), `20260914185843` (staff RBAC, formerly `0023`),
-and `20260914202053` (`generate_sessions`, formerly `0024`) are in-repo only.
+and `20260914202053` (`generate_sessions`, formerly `0024`) are applied in production.
 
 This environment could not re-query production on 2026-09-14 (no Supabase MCP,
 service-role key, or CLI access token). Filenames were aligned to the last
@@ -54,9 +54,9 @@ pending SQL was not pushed.
 | `0020_tier1_subscription_and_session_cancel.sql` | `sessions.cancelled_at`, RPC `create_subscription(...)`, updated `view_ops_today_sessions` | `billing.js`: `POST /billing/subscriptions`; `scheduling.js`: session list/get/create/patch + attendance upsert |
 | `20260608191715_marketing_leads_first_last_name.sql` | `marketing_leads.first_name` / `last_name`; drops `name` | `POST /api/lead` |
 | `20261124120000_placeholder_participants.sql` | `participants.is_placeholder`, `placeholder_reason`, `dob_is_placeholder`, `dob_placeholder_reason`; nullable `email`; RPC `create_placeholder_participant` | `POST /participants/placeholders`; `GET /billing/enrollment-board`; roster `is_placeholder` |
-| `20261211184500_subscription_enrollment_initial_payment.sql` | RPC `create_subscription_with_initial_payment(...)` wrapping `create_subscription` + `record_payment` | `POST /billing/subscriptions` optional `initial_payment` / `prepaid` + `next_charge_date` |
-| `20261211191000_invoice_sent_status.sql` | `invoices.status` allows `sent`; `invoices.sent_at` | `GET /billing/invoices?status=`, `POST /billing/invoices/:id/mark-sent`; listing/print payloads include `sent_at` |
-| `20261211200000_subscription_anniversary_billing.sql` | `subscriptions.billing_day`; anniversary `generate_subscription_charges`; prepaid RPC `p_billing_day` | `POST /billing/subscriptions` optional `billing_day`; `PATCH /billing/subscriptions/:id`; list/detail `billing_day` |
+| `20261212114236_subscription_enrollment_initial_payment.sql` | RPC `create_subscription_with_initial_payment(...)` wrapping `create_subscription` + `record_payment` | `POST /billing/subscriptions` optional `initial_payment` / `prepaid` + `next_charge_date` |
+| `20261212114242_invoice_sent_status.sql` | `invoices.status` allows `sent`; `invoices.sent_at` | `GET /billing/invoices?status=`, `POST /billing/invoices/:id/mark-sent`; listing/print payloads include `sent_at` |
+| `20261212114245_subscription_anniversary_billing.sql` | `subscriptions.billing_day`; anniversary `generate_subscription_charges`; prepaid RPC `p_billing_day` | `POST /billing/subscriptions` optional `billing_day`; `PATCH /billing/subscriptions/:id`; list/detail `billing_day` |
 
 **Verification (2026-09-03):**
 
@@ -90,12 +90,12 @@ Legend: **OK** = exists & matches.
 | `POST /billing/charge-discounts` | `charge_discounts` (+ `view_charge_net`) | OK — see §3 note on `applied_amount_cents` |
 | `POST /billing/charge-adjustments` | `charge_adjustments` | OK — `adjustment_type='write_off'`, `amount_cents>0` match checks |
 | `POST /billing/payment-refunds` | RPC `record_payment_refund(p_payment_id,p_amount_cents,p_reason,p_created_by,p_idempotency_key)` | OK — signature matches exactly |
-| `POST /billing/subscriptions` | RPC `create_subscription(...)`; optional `create_subscription_with_initial_payment(...)` | OK — 8-arg `create_subscription` unchanged (0020 / `20261201234420`); prepaid helper is `20261211184500` + `p_billing_day` in `20261211200000` (in-repo); `plan_id`/`start_date` aliases; `409 overlapping_active_subscription` |
-| `PATCH /billing/subscriptions/:id` | `subscriptions.billing_day`, `next_charge_date` | In-repo only (`20261211200000`); not production-applied |
-| `POST /billing/subscription-plan-change` | RPC `change_subscription_plan_no_charge(...)` | In-repo only (`20261201234413` + `20261201234424`); not production-applied; next billing date |
-| `POST /billing/generate-subscription-charges` | RPC `generate_subscription_charges(p_dry_run)` | In-repo only (`20261201234420` + anniversary `20261211200000`); not production-applied |
-| `POST /billing/charges`, `POST /billing/charges/:id/void`, `POST /billing/ledger/payments`, `POST /billing/invoices`, `GET /billing/invoices`, `POST /billing/invoices/:id/mark-sent` | `charges`, `invoices`, RPCs `record_ledger_payment` / `create_invoice_from_open_charges` | In-repo only (`20261201234416`); `charges.source` from `20261201234420`; ledger retries without `source` if the column is missing; `sent` / `sent_at` from `20261211191000` |
-| `GET /billing/enrollment-board` | `participants`, `account_members`, `subscriptions`, `waivers` | OK in-repo after `20261124120000` |
+| `POST /billing/subscriptions` | RPC `create_subscription(...)`; optional `create_subscription_with_initial_payment(...)` | OK — 8-arg `create_subscription` unchanged (0020 / `20261201234420`); prepaid helper is `20261212114236` + `p_billing_day` in `20261212114245` (applied); `plan_id`/`start_date` aliases; `409 overlapping_active_subscription` |
+| `PATCH /billing/subscriptions/:id` | `subscriptions.billing_day`, `next_charge_date` | OK (`20261212114245`, applied) |
+| `POST /billing/subscription-plan-change` | RPC `change_subscription_plan_no_charge(...)` | OK (`20261201234413` + `20261201234424`, applied); next billing date |
+| `POST /billing/generate-subscription-charges` | RPC `generate_subscription_charges(p_dry_run)` | OK (`20261201234420` + anniversary `20261212114245`, applied) |
+| `POST /billing/charges`, `POST /billing/charges/:id/void`, `POST /billing/ledger/payments`, `POST /billing/invoices`, `GET /billing/invoices`, `POST /billing/invoices/:id/mark-sent` | `charges`, `invoices`, RPCs `record_ledger_payment` / `create_invoice_from_open_charges` | OK (`20261201234416` applied); `charges.source` from `20261201234420`; `sent` / `sent_at` from `20261212114242` |
+| `GET /billing/enrollment-board` | `participants`, `account_members`, `subscriptions`, `waivers` | OK (`20261124120000` applied) |
 | `POST /billing/subscription-upgrade` | RPC `upgrade_subscription_prorated(...)` | OK |
 | `POST /billing/per-class/charge-from-attendance` | RPC `create_pay_per_class_charge(p_attendance_id,p_due_at,p_notes,p_created_by)` | OK |
 | `POST /billing/per-class/upgrade-to-monthly` | RPC `upgrade_per_class_to_monthly(...)` | OK |
@@ -113,7 +113,7 @@ Legend: **OK** = exists & matches.
 | Endpoint | DB objects | Status |
 | --- | --- | --- |
 | `GET /participants/search` | `participants`, `account_members`, `accounts` | OK — preferred-account logic uses roles `payer`/`guardian` which match `check_account_member_role` |
-| `POST /participants/placeholders` | RPC `create_placeholder_participant(...)` (`20261124120000`, in-repo) | OK in-repo — not production-applied |
+| `POST /participants/placeholders` | RPC `create_placeholder_participant(...)` (`20261124120000`, applied) | OK — applied in production |
 | `POST /participants/merge` | RPC `merge_participants(p_canonical_participant_id,p_duplicate_participant_id)` | OK |
 
 ### Reporting (`routes/admin/reporting.js`, `lib/reportingViewQuery.js`)

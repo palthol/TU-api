@@ -63,9 +63,11 @@ plus waiver guard/smoke scripts at the repo root.
 job starts a **local** Supabase stack (`supabase start` / `db reset`) and runs pgTAP via
 `supabase test db --local` only when `supabase/**` or `.github/workflows/ci.yml` change
 (job-level `dorny/paths-filter`; skipped pgTAP still reports success if it is a required
-check). Manual `workflow_dispatch` always runs pgTAP. CI never uses production secrets
-or the hosted project. The existing waiver/smoke workflow still runs and also triggers
-on `develop`.
+check). Another job, **admin-read smoke (local Supabase)**, starts the same local stack
+and runs `npm run test:admin-read-smoke` when API, smoke scripts, or schema paths
+change. Manual `workflow_dispatch` always runs pgTAP and the admin-read smoke. CI never
+uses production secrets or the hosted project. The existing waiver/smoke workflow still
+runs and also triggers on `develop`.
 
 Operator, marketing, and waiver UIs run from sibling repos:
 
@@ -85,17 +87,20 @@ cd TU-web && npm run dev
 ## Database workflow (read before changing schema)
 
 - The schema lives in `supabase/migrations/`, applied in version order.
-- **Migration sync (reconciled 2026-09-14):** live history is **`0001`–`0020`** plus
-  **`20260608191715`** (`marketing_leads` first/last name; formerly repo file `0021`).
-  Pending in-repo only: `20260914150818` (waiver idempotency), `20260914185843`
-  (staff RBAC), `20260914202053` (`generate_sessions`). Do not `db push` those until
-  a task authorizes production schema writes. Before new schema work, confirm in
-  Supabase Dashboard → Database → Migrations or `list_migrations`.
-  See `docs/api-schema-audit.md` and `docs/api-capability-audit.md`.
+- **Migration sync (reconciled 2026-12-14):** production `schema_migrations`
+  lists **`0001`–`0020`** plus every timestamped file in this repo through
+  **`20261212114245`** (waiver idempotency, staff RBAC, `generate_sessions`,
+  obligations, scheduling v2, placeholders, billing ledger, recurrence, prepaid
+  enrollment, invoice `sent`, anniversary billing). After Release 1 PR 1, repo
+  filenames match those version ids. **No in-repo migration is pending production
+  apply.** New SQL still needs owner OK before `db push`. Confirm in
+  Supabase Dashboard → Database → Migrations or `list_migrations` before new
+  schema work. See `docs/api-schema-audit.md` and `docs/current-state.md`.
 - To add schema: create a timestamped file with `supabase migration new <name>`
-  (version must sort after `20260914202053`), keep it idempotent, apply it
-  (`supabase db push` or the Supabase MCP `apply_migration`), then re-verify with
-  `list_tables` / `execute_sql`. Do not reuse sequential `0021`–`0024` filenames.
+  (version must sort after `20261212114245`), keep it idempotent, apply it
+  (`supabase db push` or the Supabase MCP `apply_migration`) only when a task
+  authorizes production writes, then re-verify with `list_tables` / `execute_sql`.
+  Do not reuse sequential `0021`–`0024` filenames.
 - Migrations should be idempotent (`create table if not exists`, `create or replace`,
   `grant`).
 - After schema changes, update the relevant doc in `docs/` (e.g. `admin-api.md`,

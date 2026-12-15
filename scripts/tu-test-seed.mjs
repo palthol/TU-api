@@ -5,6 +5,9 @@
  * Usage:
  *   node scripts/tu-test-seed.mjs [--count=2] [--billing] [--schedule]
  *
+ * --schedule also seeds weekly classes, generate_sessions, extra fake people
+ * if needed, and bookings (booked / waitlisted / checked-in). Local/test only.
+ *
  * Env:
  *   SUPABASE_URL, SUPABASE_SECRET_KEY — required for --billing / --schedule
  *   (SUPABASE_SERVICE_ROLE_KEY is used only when SUPABASE_SECRET_KEY is unset)
@@ -28,6 +31,7 @@ import {
   tuTestEmail,
   tuTestRunNote,
 } from './lib/tu-test-data.mjs';
+import { ensureFakePeople, seedSchedulingV2 } from './lib/tu-test-schedule-seed.mjs';
 
 const tinyPngDataUrl =
   'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO7Z2wAAAABJRU5ErkJggg==';
@@ -53,6 +57,10 @@ Usage:
 Default target: TU_TEST_API_BASE or http://localhost:3001
 Never targets production API (api.templeunderground.com) or production
 Supabase project jhxzecxkccqlgyazhsnb.
+
+--schedule adds weekly [TU-TEST] classes, generate_sessions for the next
+14 days, extra fake people if fewer than 3, and bookings (booked,
+waitlisted, checked-in) for booking tests.
 
 See docs/validation-environment.md.`);
 }
@@ -322,6 +330,22 @@ async function main() {
       return;
     }
     console.log(`OK schedule: session_id=${session.id} attendance for participant ${p0}`);
+
+    try {
+      const people = await ensureFakePeople(supabase, { runId, existing: created });
+      const v2 = await seedSchedulingV2(supabase, {
+        runId,
+        participantIds: people.map((p) => p.participantId),
+      });
+      console.log(
+        `OK scheduling-v2: class gi=${v2.classes.gi.classId} open=${v2.classes.open.classId} ` +
+          `session=${v2.sessionId} booked/attended=${v2.bookings.checkedIn?.id} waitlisted=${v2.bookings.waitlisted.id}`,
+      );
+    } catch (err) {
+      console.error('scheduling-v2 seed failed', err.message || err);
+      process.exitCode = 1;
+      return;
+    }
   }
 
   console.log('\nDone. runId=', runId, '\nCleanup: node scripts/tu-test-cleanup.mjs --execute');

@@ -1,7 +1,7 @@
 {
   "schema_version": 2,
   "repository": "palthol/TU-api",
-  "updated": "2026-11-13",
+  "updated": "2026-12-15",
   "base_branch": "develop",
   "production_write_default": false,
   "task_dir": "work-queue/tasks",

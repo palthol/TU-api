@@ -1,12 +1,12 @@
 # API capability audit — notifications, finance, scheduling
 
 **Historical audit date:** 2026-09-14 (original audit 2026-05-29)  
-**Current migration-status refresh:** 2026-09-24
+**Current migration-status refresh:** 2026-12-15
 
 **Scope:** `services/api` (deployed Express backend) vs `supabase/migrations/` (schema source of truth) vs front-ends (`admin/apps/receipts`, `admin/apps/dashboard`, `marketing/TU-web`, `TU-Signup`).  
 **Companion docs:** [admin-api.md](./admin-api.md) (route contracts), [api-schema-audit.md](./api-schema-audit.md) (live DB alignment), [finance-subsystem-design.md](./finance-subsystem-design.md), [receipts-app.md](./receipts-app.md), [v1-v2-application-map.md](./v1-v2-application-map.md).
 
-> **Status note (2026-09-24):** this remains a historical capability audit. Production now has all repository migrations through `20260921221500` applied. Current operational status belongs in `current-state.md`.
+> **Status note (2026-12-15):** this remains a historical capability audit. Production `schema_migrations` (2026-12-14) has every repository migration through `20261212114245` applied, including scheduling v2 and billing ledger/recurrence. Current operational status belongs in `current-state.md`.
 
 ---
 
@@ -16,7 +16,7 @@
 |------|--------|------------|------------------------|-------------------|
 | **Notifications** | Views for reminders; no `notifications` table | Webhook fan-out only (Discord/Slack) | Admin **POST** triggers for Discord reminders/digest; waiver submit auto-notify | No in-app notification center; staff channel = Discord |
 | **Finance / receipts** | Full billing + receipts + personal log + expenses (through **0019** on live) | Rich `/api/admin/billing/*` + reporting | No payment processor; no scheduled invoice reminders in API yet | `admin/apps/receipts` — personal log + formal billing **ready** (0017–0019 applied) |
-| **Scheduling** | `schedule_templates`, `sessions`, `attendance_records`, entitlements; in-repo `classes`, `session_content`, `bookings` (v2); nullable `sessions.class_id` and `sessions.capacity` | **Session + attendance CRUD** via `/api/admin/scheduling/*` (Tier 1, PR #11); v2 class CRUD via `/api/admin/scheduling-v2/classes`; session content CRUD via `/api/admin/scheduling-v2/sessions/:sessionId/content`; staff booking via `/api/admin/scheduling-v2/sessions/:sessionId/bookings` | Reporting views + entitlement check on attendance; billing RPC from attendance; public `GET /api/calendar/classes` (active classes) and `GET /api/calendar/occurrences` (public session content only; no roster) | Dashboard still reads `sessions` via **direct Supabase**; marketing schedule is **static config** until it consumes the public occurrence list |
+| **Scheduling** | `schedule_templates`, `sessions`, `attendance_records`, entitlements; `classes`, `session_content`, `bookings` (v2, applied); nullable `sessions.class_id` and `sessions.capacity` | **Session + attendance CRUD** via `/api/admin/scheduling/*` (Tier 1, PR #11); v2 class CRUD via `/api/admin/scheduling-v2/classes`; session content CRUD via `/api/admin/scheduling-v2/sessions/:sessionId/content`; staff booking via `/api/admin/scheduling-v2/sessions/:sessionId/bookings` | Reporting views + entitlement check on attendance; billing RPC from attendance; public `GET /api/calendar/classes` (active classes) and `GET /api/calendar/occurrences` (public session content only; no roster) | Dashboard still reads `sessions` via **direct Supabase**; marketing schedule is **static config** until it consumes the public occurrence list |
 
 **Schema sync:** Production includes migrations **0017–0020** and the marketing-lead name
 change (confirmed 2026-09-03 via `list_migrations`, version `20260608191715`). Repo
@@ -132,13 +132,13 @@ All routes under `/api/admin` with `x-admin-key`. Full request/response shapes: 
 | Refund member payment | `POST /billing/payment-refunds` | RPC `record_payment_refund` |
 | Charge write-off | `POST /billing/charge-adjustments` | `charge_adjustments` |
 | Charge discounts | `GET/POST /billing/charge-discounts` | `charge_discounts`, discount-aware `view_charge_net` (**0019**) |
-| Subscription enrollment | `POST /billing/subscriptions` | RPC `create_subscription` (**0020**); optional prepaid RPC `create_subscription_with_initial_payment` (`20261211184500` + `p_billing_day` in `20261211200000`, in-repo); optional `billing_day` 1–31; `plan_id`/`start_date` aliases; `409 overlapping_active_subscription`; `create_initial_charge: false` for no-charge enroll |
-| Subscription billing cursor | `PATCH /billing/subscriptions/:id` | Updates `billing_day` / `next_charge_date` (`20261211200000`, in-repo); owner/finance/front_desk |
-| Placeholder create + optional enroll | `POST /participants/placeholders` | RPC `create_placeholder_participant` (`20261124120000`, in-repo) |
+| Subscription enrollment | `POST /billing/subscriptions` | RPC `create_subscription` (**0020**); optional prepaid RPC `create_subscription_with_initial_payment` (`20261212114236` + `p_billing_day` in `20261212114245`, applied); optional `billing_day` 1–31; `plan_id`/`start_date` aliases; `409 overlapping_active_subscription`; `create_initial_charge: false` for no-charge enroll |
+| Subscription billing cursor | `PATCH /billing/subscriptions/:id` | Updates `billing_day` / `next_charge_date` (`20261212114245`, applied); owner/finance/front_desk |
+| Placeholder create + optional enroll | `POST /participants/placeholders` | RPC `create_placeholder_participant` (`20261124120000`, applied) |
 | Enrollment board | `GET /billing/enrollment-board` | `participants`, `account_members`, `subscriptions`, `waivers` |
-| Subscription plan change (no charge) | `POST /billing/subscription-plan-change` | RPC `change_subscription_plan_no_charge` (`20261201234413` + `20261201234424`, in-repo); new plan takes effect at `next_charge_date`; never inserts charges |
-| Subscription recurring charges | `POST /billing/generate-subscription-charges` | RPC `generate_subscription_charges` (`20261201234420` + anniversary `20261211200000`, in-repo); owner/finance; `dry_run` supported; `billing_day` null keeps calendar months |
-| Billing ledger (manual charge / void / pay / invoice) | `POST /billing/charges`, `POST /billing/charges/:id/void`, `POST /billing/ledger/payments`, `POST /billing/invoices`, `GET /billing/invoices`, `POST /billing/invoices/:id/mark-sent` | `20261201234416` (in-repo); inserts `charges.source='manual'` from `20261201234420`, with a missing-column retry; `sent` / `sent_at` from `20261211191000` |
+| Subscription plan change (no charge) | `POST /billing/subscription-plan-change` | RPC `change_subscription_plan_no_charge` (`20261201234413` + `20261201234424`, applied); new plan takes effect at `next_charge_date`; never inserts charges |
+| Subscription recurring charges | `POST /billing/generate-subscription-charges` | RPC `generate_subscription_charges` (`20261201234420` + anniversary `20261212114245`, applied); owner/finance; `dry_run` supported; `billing_day` null keeps calendar months |
+| Billing ledger (manual charge / void / pay / invoice) | `POST /billing/charges`, `POST /billing/charges/:id/void`, `POST /billing/ledger/payments`, `POST /billing/invoices`, `GET /billing/invoices`, `POST /billing/invoices/:id/mark-sent` | `20261201234416` (applied); inserts `charges.source='manual'` from `20261201234420`; `sent` / `sent_at` from `20261212114242` |
 | Subscription upgrade (prorated) | `POST /billing/subscription-upgrade` | RPC `upgrade_subscription_prorated` |
 | Per-class charge from attendance | `POST /billing/per-class/charge-from-attendance` | RPC `create_pay_per_class_charge` |
 | Upgrade per-class → monthly | `POST /billing/per-class/upgrade-to-monthly` | RPC `upgrade_per_class_to_monthly` |
@@ -194,10 +194,10 @@ From `0001_foundation_schema.sql` and later views:
 | Table | Role |
 |-------|------|
 | `schedule_templates` | Recurring patterns (e.g. weekly class slots) |
-| `classes` | Scheduling v2 weekly class catalog (name, optional description, instructor, ISO weekday, NY start time, default duration, capacity, active). In-repo migrations `20261101100000` and `20261113175150`; not production-applied. |
-| `session_content` | One row per `sessions` id: staff notes, https video URL, visibility `staff` (default) / `members` / `public`. In-repo migration `20261101101000`; not production-applied. |
+| `classes` | Scheduling v2 weekly class catalog (name, optional description, instructor, ISO weekday, NY start time, default duration, capacity, active). Migrations `20261101100000` and `20261113175150` (applied). |
+| `session_content` | One row per `sessions` id: staff notes, https video URL, visibility `staff` (default) / `members` / `public`. Migration `20261101101000` (applied). |
 | `sessions` | Concrete instances (`starts_at`, `ends_at`, `session_label`, optional `schedule_template_id`, optional `class_id`, optional `capacity`, `cancelled_at`). `class_id` is nullable and clears if the class is deleted. `capacity` (`20261113190000`) is the per-session seat cap when set. |
-| `bookings` | Staff-operated roster: session ↔ participant with `booked` / `waitlisted` / `cancelled` / `late_cancelled` / `attended` / `no_show`. In-repo migration `20261113190000`; not production-applied. No charges. |
+| `bookings` | Staff-operated roster: session ↔ participant with `booked` / `waitlisted` / `cancelled` / `late_cancelled` / `attended` / `no_show`. Migration `20261113190000` (applied). No charges. |
 | `attendance_records` | Participant ↔ session (`status`, etc.) — drives group entitlement consumption |
 | `private_usage`, `entitlement_credits`, `access_overrides` | Private minutes, bonuses, overrides |
 | `plan_entitlements`, `subscriptions` | What a member is allowed to attend |
@@ -228,7 +228,7 @@ Full request/response contracts: [admin-api.md](./admin-api.md) § Scheduling.
 | `GET /api/admin/reporting/views/participant-entitlements` | Per-participant entitlement snapshot |
 | `POST /api/admin/billing/per-class/charge-from-attendance` | Creates charge **given** `attendance_record_id` |
 
-**Scheduling v2 (in-repo, not production-applied):** admin CRUD on `classes` via `/api/admin/scheduling-v2/classes`; admin CRUD on `session_content` via `/api/admin/scheduling-v2/sessions/:sessionId/content`; staff booking via `/api/admin/scheduling-v2/sessions/:sessionId/bookings` (create/cancel/check-in/no-show); public `GET /api/calendar/classes` lists active classes; public `GET /api/calendar/occurrences` expands the next 14 gym-local days and may attach `visibility=public` content only. `sessions.class_id` optionally links a scheduled session to a class. `members` content is stored and not served until member auth. Bookings attach to existing `sessions` rows; weekly occurrences are not auto-materialized. Member self-booking stays stubbed.
+**Scheduling v2 (schema applied in production):** admin CRUD on `classes` via `/api/admin/scheduling-v2/classes`; admin CRUD on `session_content` via `/api/admin/scheduling-v2/sessions/:sessionId/content`; staff booking via `/api/admin/scheduling-v2/sessions/:sessionId/bookings` (create/cancel/check-in/no-show); public `GET /api/calendar/classes` lists active classes; public `GET /api/calendar/occurrences` expands the next 14 gym-local days and may attach `visibility=public` content only. `sessions.class_id` optionally links a scheduled session to a class. `members` content is stored and not served until member auth. Bookings attach to existing `sessions` rows; weekly occurrences are not auto-materialized (Release 2). Member self-booking stays stubbed (`501`).
 
 **Still missing (future):**
 
