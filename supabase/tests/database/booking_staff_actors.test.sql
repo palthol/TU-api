@@ -74,7 +74,7 @@ select ok(
 insert into public.staff_users (
   id, email, display_name, role, key_hash, key_prefix, active
 ) values (
-  's1000000-0000-4000-8000-000000000001',
+  'a1000000-0000-4000-8000-000000000001',
   'desk@tu-test.invalid',
   'Desk Test',
   'front_desk',
@@ -108,16 +108,16 @@ insert into public.sessions (
 
 insert into public.participants (id, full_name, email, date_of_birth)
 values
-  ('p1000000-0000-4000-8000-000000000001', '[TU-TEST] Pat One', 'pat-one@tu-test.invalid', '1990-01-01'),
-  ('p1000000-0000-4000-8000-000000000002', '[TU-TEST] Pat Two', 'pat-two@tu-test.invalid', '1990-01-01');
+  ('d1000000-0000-4000-8000-000000000001', '[TU-TEST] Pat One', 'pat-one@tu-test.invalid', '1990-01-01'),
+  ('d1000000-0000-4000-8000-000000000002', '[TU-TEST] Pat Two', 'pat-two@tu-test.invalid', '1990-01-01');
 
 select is(
-  public.staff_actor_id('s1000000-0000-4000-8000-000000000001'),
-  's1000000-0000-4000-8000-000000000001'::uuid,
+  public.staff_actor_id('a1000000-0000-4000-8000-000000000001'),
+  'a1000000-0000-4000-8000-000000000001'::uuid,
   'staff_actor_id returns an existing staff row'
 );
 select is(
-  public.staff_actor_id('s1000000-0000-4000-8000-000000000099'),
+  public.staff_actor_id('a1000000-0000-4000-8000-000000000099'),
   null,
   'unknown staff uuid resolves to null'
 );
@@ -125,11 +125,11 @@ select is(
 select is(
   public.book_session(
     p_session_id := 'e1000000-0000-4000-8000-000000000001',
-    p_participant_id := 'p1000000-0000-4000-8000-000000000001',
-    p_actor := 'staff:s1000000-0000-4000-8000-000000000001',
-    p_staff_user_id := 's1000000-0000-4000-8000-000000000001'
+    p_participant_id := 'd1000000-0000-4000-8000-000000000001',
+    p_actor := 'staff:a1000000-0000-4000-8000-000000000001',
+    p_staff_user_id := 'a1000000-0000-4000-8000-000000000001'
   )->>'booked_by',
-  's1000000-0000-4000-8000-000000000001',
+  'a1000000-0000-4000-8000-000000000001',
   'book_session stores staff uuid on booked_by'
 );
 
@@ -137,18 +137,18 @@ select is(
   (
     select created_by
     from public.bookings
-    where participant_id = 'p1000000-0000-4000-8000-000000000001'
+    where participant_id = 'd1000000-0000-4000-8000-000000000001'
   ),
-  'staff:s1000000-0000-4000-8000-000000000001',
+  'staff:a1000000-0000-4000-8000-000000000001',
   'book_session still stores the text actor label'
 );
 
 select is(
   public.book_session(
     p_session_id := 'e1000000-0000-4000-8000-000000000001',
-    p_participant_id := 'p1000000-0000-4000-8000-000000000002',
+    p_participant_id := 'd1000000-0000-4000-8000-000000000002',
     p_actor := 'legacy_shared_key',
-    p_staff_user_id := 's1000000-0000-4000-8000-000000000099'
+    p_staff_user_id := 'a1000000-0000-4000-8000-000000000099'
   )->>'booked_by',
   null,
   'unknown staff uuid does not fail the book and stores null booked_by'
@@ -158,14 +158,14 @@ select is(
   (
     select public.cancel_booking(
       p_booking_id := b.id,
-      p_actor := 'staff:s1000000-0000-4000-8000-000000000001',
-      p_staff_user_id := 's1000000-0000-4000-8000-000000000001',
+      p_actor := 'staff:a1000000-0000-4000-8000-000000000001',
+      p_staff_user_id := 'a1000000-0000-4000-8000-000000000001',
       p_now := timestamptz '2027-05-01 12:00:00+00'
     )->'booking'->>'cancelled_by'
     from public.bookings b
-    where b.participant_id = 'p1000000-0000-4000-8000-000000000002'
+    where b.participant_id = 'd1000000-0000-4000-8000-000000000002'
   ),
-  's1000000-0000-4000-8000-000000000001',
+  'a1000000-0000-4000-8000-000000000001',
   'cancel_booking stores staff uuid on cancelled_by'
 );
 
@@ -173,9 +173,9 @@ select is(
   (
     select cancelled_by_label
     from public.bookings
-    where participant_id = 'p1000000-0000-4000-8000-000000000002'
+    where participant_id = 'd1000000-0000-4000-8000-000000000002'
   ),
-  'staff:s1000000-0000-4000-8000-000000000001',
+  'staff:a1000000-0000-4000-8000-000000000001',
   'cancel_booking stores the text actor on cancelled_by_label'
 );
 
@@ -183,13 +183,13 @@ select is(
   (
     select public.check_in_booking(
       p_booking_id := b.id,
-      p_actor := 'staff:s1000000-0000-4000-8000-000000000001',
-      p_staff_user_id := 's1000000-0000-4000-8000-000000000001'
+      p_actor := 'staff:a1000000-0000-4000-8000-000000000001',
+      p_staff_user_id := 'a1000000-0000-4000-8000-000000000001'
     )->>'checked_in_by'
     from public.bookings b
-    where b.participant_id = 'p1000000-0000-4000-8000-000000000001'
+    where b.participant_id = 'd1000000-0000-4000-8000-000000000001'
   ),
-  's1000000-0000-4000-8000-000000000001',
+  'a1000000-0000-4000-8000-000000000001',
   'check_in_booking stores staff uuid on checked_in_by'
 );
 
@@ -199,20 +199,20 @@ update public.bookings
       checked_in_at = null,
       checked_in_by = null,
       checked_in_by_label = null
-where participant_id = 'p1000000-0000-4000-8000-000000000001';
+where participant_id = 'd1000000-0000-4000-8000-000000000001';
 
 select is(
   (
     select public.mark_booking_no_show(
       p_booking_id := b.id,
-      p_actor := 'staff:s1000000-0000-4000-8000-000000000001',
-      p_staff_user_id := 's1000000-0000-4000-8000-000000000001',
+      p_actor := 'staff:a1000000-0000-4000-8000-000000000001',
+      p_staff_user_id := 'a1000000-0000-4000-8000-000000000001',
       p_now := timestamptz '2027-06-01 23:05:00+00'
     )->>'no_show_by'
     from public.bookings b
-    where b.participant_id = 'p1000000-0000-4000-8000-000000000001'
+    where b.participant_id = 'd1000000-0000-4000-8000-000000000001'
   ),
-  's1000000-0000-4000-8000-000000000001',
+  'a1000000-0000-4000-8000-000000000001',
   'mark_booking_no_show stores staff uuid on no_show_by'
 );
 
