@@ -77,7 +77,7 @@ in [deployment.md](./deployment.md) and `services/api/.env.example`.
   `GET/POST /api/member/bookings`,
   `GET /api/member/me`.
   Release 2 SCH-1/SCH-2 add staff generate-sessions and v2 session list/cancel; remaining stubs stay unless the owner picks them.
-- Next product slice after AUTH-2 is waitlist promotion Discord notice (SCH-8). See [release-process.md](./release-process.md) and [work-queue/README.md](../work-queue/README.md).
+- Release 2 (SCH-1 through SCH-8) is in-repo. Remaining product work is the `501` stubs and member self-booking. See [release-process.md](./release-process.md) and [work-queue/README.md](../work-queue/README.md).
 
 ## Verification baseline
 

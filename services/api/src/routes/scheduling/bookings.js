@@ -2,6 +2,7 @@ import { parsePagination, parseUuid } from '../../lib/adminRequestValidation.js'
 import { sendDatabaseError } from '../../lib/exposeSupabaseError.js';
 import { OCCUPYING_STATUSES } from '../../lib/bookingStatuses.js';
 import { AUTH_METHOD } from '../../lib/staffAuth.js';
+import { notifyWaitlistPromotion } from '../../lib/waitlistPromotionNotice.js';
 
 export const BOOKING_COLUMNS =
   'id, session_id, participant_id, status, created_at, updated_at, cancelled_at, checked_in_at, no_show_at, promoted_at, created_by, booked_by, cancelled_by, cancelled_by_label, checked_in_by, checked_in_by_label, no_show_by, no_show_by_label';
@@ -207,6 +208,10 @@ export function registerAdminSchedulingV2BookingRoutes(router, { supabase } = {}
         p_staff_user_id: staffUserId(req),
       });
       if (error) return sendDatabaseError(res, error, { context: 'cancel_booking' });
+
+      if (data?.promoted) {
+        await notifyWaitlistPromotion({ supabase, promoted: data.promoted });
+      }
 
       return res.json({
         ok: true,

@@ -5,7 +5,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createRequireAdmin } from '../../lib/requireAdmin.js';
 import { AUTH_METHOD } from '../../lib/staffAuth.js';
 import { ADMIN_SESSION_COOKIE_NAME, encryptAdminSession } from '../../lib/adminSession.js';
+import { postDiscordWebhook } from '../../services/discord.js';
 import { createAdminSchedulingV2Router } from './index.js';
+
+vi.mock('../../services/discord.js', () => ({
+  postDiscordWebhook: vi.fn(async () => {}),
+}));
 
 const ADMIN_KEY = 'test-admin-key-bookings';
 const SESSION_ID = 'aaaaaaaa-1111-4111-8111-111111111111';
@@ -353,6 +358,9 @@ describe('admin scheduling-v2 bookings', () => {
 
   afterEach(() => {
     vi.useRealTimers();
+    vi.unstubAllEnvs();
+    postDiscordWebhook.mockReset();
+    postDiscordWebhook.mockImplementation(async () => {});
     process.env.ADMIN_API_KEY = previousAdminKey;
     process.env.SESSION_SECRET = previousSessionSecret;
     process.env.ADMIN_EMAIL = previousAdminEmail;
@@ -514,6 +522,41 @@ describe('admin scheduling-v2 bookings', () => {
     expect(roster.body.booked_count).toBe(2);
     expect(roster.body.waitlist_count).toBe(1);
     expect(roster.body.rows.find((row) => row.participant_id === PAT_4).status).toBe('waitlisted');
+  });
+
+  it('posts a first-name Discord notice on waitlist promotion and stays 200 if Discord fails', async () => {
+    vi.stubEnv('DISCORD_WEBHOOK_URL', 'https://example.invalid/test-only');
+    const supabase = createBookingFixture();
+    supabase.seedDefaultRoster();
+    const app = createApp({ requireAdmin: createRequireAdmin(), supabase });
+
+    const booked = [];
+    for (const participantId of [PAT_1, PAT_2, PAT_3, PAT_4]) {
+      const res = await request(app)
+        .post(`/api/admin/scheduling-v2/sessions/${SESSION_ID}/bookings`)
+        .set('x-admin-key', ADMIN_KEY)
+        .send({ participant_id: participantId });
+      booked.push(res.body.booking);
+    }
+
+    const cancelled = await request(app)
+      .post(`/api/admin/scheduling-v2/bookings/${booked[0].id}/cancel`)
+      .set('x-admin-key', ADMIN_KEY);
+    expect(cancelled.status).toBe(200);
+    expect(cancelled.body.promoted.participant_id).toBe(PAT_3);
+    expect(postDiscordWebhook).toHaveBeenCalledTimes(1);
+    const content = postDiscordWebhook.mock.calls[0][1];
+    expect(content).toContain('Pat');
+    expect(content).toContain('Class 1');
+    expect(content).not.toContain('Three');
+    expect(content).not.toContain(PAT_3);
+
+    postDiscordWebhook.mockRejectedValueOnce(new Error('discord_http_500: boom'));
+    const second = await request(app)
+      .post(`/api/admin/scheduling-v2/bookings/${booked[1].id}/cancel`)
+      .set('x-admin-key', ADMIN_KEY);
+    expect(second.status).toBe(200);
+    expect(second.body.promoted.participant_id).toBe(PAT_4);
   });
 
   it('marks late_cancelled at exactly 3 elapsed hours, including a DST-adjacent start', async () => {
