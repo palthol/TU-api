@@ -63,9 +63,11 @@ plus waiver guard/smoke scripts at the repo root.
 job starts a **local** Supabase stack (`supabase start` / `db reset`) and runs pgTAP via
 `supabase test db --local` only when `supabase/**` or `.github/workflows/ci.yml` change
 (job-level `dorny/paths-filter`; skipped pgTAP still reports success if it is a required
-check). Manual `workflow_dispatch` always runs pgTAP. CI never uses production secrets
-or the hosted project. The existing waiver/smoke workflow still runs and also triggers
-on `develop`.
+check). Another job, **admin-read smoke (local Supabase)**, starts the same local stack
+and runs `npm run test:admin-read-smoke` when API, smoke scripts, or schema paths
+change. Manual `workflow_dispatch` always runs pgTAP and the admin-read smoke. CI never
+uses production secrets or the hosted project. The existing waiver/smoke workflow still
+runs and also triggers on `develop`.
 
 Operator, marketing, and waiver UIs run from sibling repos:
 

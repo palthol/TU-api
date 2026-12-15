@@ -56,6 +56,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       database: ${{ steps.filter.outputs.database }}
+      admin_smoke: ${{ steps.filter.outputs.admin_smoke }}
     steps:
       # Push events diff with git against the previous commit on this branch
       # and need history. pull_request events use the GitHub API instead.
@@ -78,14 +79,26 @@ jobs:
             database:
               - 'supabase/**'
               - '.github/workflows/ci.yml'
+            admin_smoke:
+              - 'services/api/**'
+              - 'scripts/admin-read-smoke.mjs'
+              - 'scripts/lib/tu-admin-read-smoke.mjs'
+              - 'scripts/lib/tu-admin-read-smoke.selftest.mjs'
+              - 'scripts/lib/tu-test-schedule-seed.mjs'
+              - 'supabase/**'
+              - '.github/workflows/ci.yml'
 
       - name: Database path filter result
         env:
           DATABASE_CHANGED: ${{ steps.filter.outputs.database }}
           DATABASE_FILES: ${{ steps.filter.outputs.database_files }}
+          ADMIN_SMOKE_CHANGED: ${{ steps.filter.outputs.admin_smoke }}
+          ADMIN_SMOKE_FILES: ${{ steps.filter.outputs.admin_smoke_files }}
         run: |
           echo "database changed: $DATABASE_CHANGED"
           echo "matching files: $DATABASE_FILES"
+          echo "admin smoke changed: $ADMIN_SMOKE_CHANGED"
+          echo "admin smoke files: $ADMIN_SMOKE_FILES"
 
   pgtap:
     name: pgTAP (local Supabase)
@@ -116,3 +129,38 @@ jobs:
 
       - name: Run pgTAP
         run: supabase test db supabase/tests/database --local
+
+  admin-read-smoke:
+    name: admin-read smoke (local Supabase)
+    needs: changes
+    if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.admin_smoke == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Setup Supabase CLI
+        uses: supabase/setup-cli@v1
+        with:
+          version: 2.105.0
+
+      - name: Start local Supabase
+        run: >
+          supabase start
+          -x studio,imgproxy,mailpit,realtime,storage-api,logflare,vector,supavisor,edge-runtime,postgres-meta,gotrue
+
+      - name: Reset local database
+        run: supabase db reset --local
+
+      - name: Run admin-read smoke
+        run: npm run test:admin-read-smoke

@@ -172,6 +172,26 @@ environment only.
 
 Vitest remains the fast loop; VAL smokes are the live non-prod proof.
 
+## Admin-read smoke (local PostgREST)
+
+`npm run test:admin-read-smoke` seeds fake people, a subscription, weekly
+classes, generated sessions, and bookings, then GETs enrollment board,
+subscriptions current, plans, invoices, people, classes, sessions, and
+bookings against a **local** API + PostgREST. It fails on any non-2xx or
+`ok:false`, including PostgREST `PGRST201` (ambiguous `subscriptions` →
+`plan_definitions` embed). Production hosts are refused.
+
+**What runs in CI**
+
+| Check | When | What it proves |
+| --- | --- | --- |
+| `npm test` (every PR / `develop` / `main`) | Always | Vitest route fixtures, including the PGRST201 embed-hint unit tests, plus offline selftests of the seed catalog and the admin-read route list. **Does not** start Docker or PostgREST. |
+| Job `admin-read smoke (local Supabase)` | When `services/api/**`, the smoke scripts, `supabase/**`, or `.github/workflows/ci.yml` change (and on `workflow_dispatch`) | Starts local Supabase (PostgREST kept), `db reset --local`, runs `npm run test:admin-read-smoke`. This is the live catch for PGRST201 and other admin-read 500s. |
+| Job `pgTAP (local Supabase)` | When `supabase/**` or the workflow file change | SQL assertions only; does not boot the Express API. |
+
+Local bring-up: `npm run supabase:start`, `npx supabase db reset --local`, then
+`npm run test:admin-read-smoke`. Do not point this script at production.
+
 ## Script safety
 
 `scripts/tu-test-seed.mjs` and `scripts/tu-test-cleanup.mjs` call
