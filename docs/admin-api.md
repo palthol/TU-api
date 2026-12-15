@@ -1700,7 +1700,7 @@ Hard-deletes the content row. The session remains.
 
 `members` is stored and visible on these staff routes. No member API serves it until lane A4.
 
-Booking RPCs (`book_session`, `cancel_booking`, `check_in_booking`, `mark_booking_no_show`) are `service_role` execute-only. They lock the session row. Credits and charges are **not** written; statuses are the later hook.
+Booking RPCs (`book_session`, `cancel_booking`, `check_in_booking`, `mark_booking_no_show`) are `service_role` execute-only. They lock the session row. Credits and charges are **not** written; statuses are the later hook. Staff-key callers also pass `p_staff_user_id` (`staff_users.id`) so `booked_by` / `cancelled_by` / `checked_in_by` / `no_show_by` store the UUID. Shared `ADMIN_API_KEY` and cookie sessions leave those UUID columns null. JSON `created_by` / `cancelled_by` / `checked_in_by` / `no_show_by` stay text actor labels; JSON `booked_by` is the staff UUID or `null`. Migration `20261215130000_booking_staff_actors.sql` needs owner OK before production apply.
 
 #### `GET /api/admin/scheduling-v2/sessions/:sessionId/bookings`
 
@@ -1734,6 +1734,7 @@ Roster for one session. Requires a `sessions` row. Rows are ordered booked, wait
       "no_show_at": null,
       "promoted_at": null,
       "created_by": "staff:uuid",
+      "booked_by": "uuid-or-null",
       "cancelled_by": null,
       "checked_in_by": null,
       "no_show_by": null,

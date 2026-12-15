@@ -58,6 +58,7 @@ pending SQL was not pushed.
 | `20261212114242_invoice_sent_status.sql` | `invoices.status` allows `sent`; `invoices.sent_at` | `GET /billing/invoices?status=`, `POST /billing/invoices/:id/mark-sent`; listing/print payloads include `sent_at` |
 | `20261212114245_subscription_anniversary_billing.sql` | `subscriptions.billing_day`; anniversary `generate_subscription_charges`; prepaid RPC `p_billing_day` | `POST /billing/subscriptions` optional `billing_day`; `PATCH /billing/subscriptions/:id`; list/detail `billing_day` |
 | `20261215120000_generate_sessions_from_classes.sql` | unique `(class_id, starts_at)`; RPC `generate_sessions_from_classes` | `POST /api/admin/scheduling-v2/generate-sessions` (needs owner OK before production apply) |
+| `20261215130000_booking_staff_actors.sql` | `bookings.booked_by` / `cancelled_by` / `checked_in_by` / `no_show_by` uuid FKs to `staff_users`; text labels on `*_label`; RPC `p_staff_user_id` | booking create/cancel/check-in/no-show (needs owner OK before production apply) |
 
 **Verification (2026-09-03):**
 

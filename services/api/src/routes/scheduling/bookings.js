@@ -1,9 +1,10 @@
 import { parsePagination, parseUuid } from '../../lib/adminRequestValidation.js';
 import { sendDatabaseError } from '../../lib/exposeSupabaseError.js';
 import { OCCUPYING_STATUSES } from '../../lib/bookingStatuses.js';
+import { AUTH_METHOD } from '../../lib/staffAuth.js';
 
 export const BOOKING_COLUMNS =
-  'id, session_id, participant_id, status, created_at, updated_at, cancelled_at, checked_in_at, no_show_at, promoted_at, created_by, cancelled_by, checked_in_by, no_show_by';
+  'id, session_id, participant_id, status, created_at, updated_at, cancelled_at, checked_in_at, no_show_at, promoted_at, created_by, booked_by, cancelled_by, cancelled_by_label, checked_in_by, checked_in_by_label, no_show_by, no_show_by_label';
 
 const STATUS_RANK = {
   booked: 0,
@@ -24,6 +25,19 @@ function actorLabel(req) {
   return trimmed;
 }
 
+function staffUserId(req) {
+  if (req.staff?.authMethod !== AUTH_METHOD.STAFF_KEY) return null;
+  return parseUuid(req.staff.id);
+}
+
+function textActor(row, labelKey, uuidKey) {
+  const label = row?.[labelKey];
+  if (typeof label === 'string' && label) return label;
+  const value = row?.[uuidKey];
+  if (typeof value === 'string' && value && !parseUuid(value)) return value;
+  return null;
+}
+
 function publicBooking(row) {
   if (!row || typeof row !== 'object') return null;
   return {
@@ -38,9 +52,10 @@ function publicBooking(row) {
     no_show_at: row.no_show_at ?? null,
     promoted_at: row.promoted_at ?? null,
     created_by: row.created_by ?? null,
-    cancelled_by: row.cancelled_by ?? null,
-    checked_in_by: row.checked_in_by ?? null,
-    no_show_by: row.no_show_by ?? null,
+    booked_by: parseUuid(row.booked_by),
+    cancelled_by: textActor(row, 'cancelled_by_label', 'cancelled_by'),
+    checked_in_by: textActor(row, 'checked_in_by_label', 'checked_in_by'),
+    no_show_by: textActor(row, 'no_show_by_label', 'no_show_by'),
   };
 }
 
@@ -164,6 +179,7 @@ export function registerAdminSchedulingV2BookingRoutes(router, { supabase } = {}
         p_session_id: sessionId,
         p_participant_id: participantId,
         p_actor: actorLabel(req),
+        p_staff_user_id: staffUserId(req),
       });
       if (error) {
         return sendDatabaseError(res, error, {
@@ -188,6 +204,7 @@ export function registerAdminSchedulingV2BookingRoutes(router, { supabase } = {}
       const { data, error } = await supabase.rpc('cancel_booking', {
         p_booking_id: bookingId,
         p_actor: actorLabel(req),
+        p_staff_user_id: staffUserId(req),
       });
       if (error) return sendDatabaseError(res, error, { context: 'cancel_booking' });
 
@@ -211,6 +228,7 @@ export function registerAdminSchedulingV2BookingRoutes(router, { supabase } = {}
       const { data, error } = await supabase.rpc('check_in_booking', {
         p_booking_id: bookingId,
         p_actor: actorLabel(req),
+        p_staff_user_id: staffUserId(req),
       });
       if (error) return sendDatabaseError(res, error, { context: 'check_in_booking' });
 
@@ -230,6 +248,7 @@ export function registerAdminSchedulingV2BookingRoutes(router, { supabase } = {}
       const { data, error } = await supabase.rpc('mark_booking_no_show', {
         p_booking_id: bookingId,
         p_actor: actorLabel(req),
+        p_staff_user_id: staffUserId(req),
       });
       if (error) return sendDatabaseError(res, error, { context: 'mark_booking_no_show' });
 

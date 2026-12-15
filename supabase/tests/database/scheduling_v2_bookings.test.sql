@@ -60,43 +60,43 @@ select ok(has_table_privilege('service_role', 'public.bookings', 'UPDATE'), 'ser
 select ok(has_table_privilege('service_role', 'public.bookings', 'DELETE'), 'service_role can delete bookings');
 
 select ok(
-  not has_function_privilege('anon', 'public.book_session(uuid, uuid, text, timestamptz)', 'execute'),
+  not has_function_privilege('anon', 'public.book_session(uuid, uuid, text, timestamptz, uuid)', 'execute'),
   'anonymous cannot book sessions'
 );
 select ok(
-  not has_function_privilege('authenticated', 'public.book_session(uuid, uuid, text, timestamptz)', 'execute'),
+  not has_function_privilege('authenticated', 'public.book_session(uuid, uuid, text, timestamptz, uuid)', 'execute'),
   'authenticated cannot book sessions'
 );
 select ok(
-  has_function_privilege('service_role', 'public.book_session(uuid, uuid, text, timestamptz)', 'execute'),
+  has_function_privilege('service_role', 'public.book_session(uuid, uuid, text, timestamptz, uuid)', 'execute'),
   'service_role can book sessions'
 );
 select ok(
-  not has_function_privilege('anon', 'public.cancel_booking(uuid, text, timestamptz)', 'execute'),
+  not has_function_privilege('anon', 'public.cancel_booking(uuid, text, timestamptz, uuid)', 'execute'),
   'anonymous cannot cancel bookings'
 );
 select ok(
-  not has_function_privilege('authenticated', 'public.cancel_booking(uuid, text, timestamptz)', 'execute'),
+  not has_function_privilege('authenticated', 'public.cancel_booking(uuid, text, timestamptz, uuid)', 'execute'),
   'authenticated cannot cancel bookings'
 );
 select ok(
-  has_function_privilege('service_role', 'public.cancel_booking(uuid, text, timestamptz)', 'execute'),
+  has_function_privilege('service_role', 'public.cancel_booking(uuid, text, timestamptz, uuid)', 'execute'),
   'service_role can cancel bookings'
 );
 select ok(
-  not has_function_privilege('anon', 'public.check_in_booking(uuid, text, timestamptz)', 'execute'),
+  not has_function_privilege('anon', 'public.check_in_booking(uuid, text, timestamptz, uuid)', 'execute'),
   'anonymous cannot check in'
 );
 select ok(
-  has_function_privilege('service_role', 'public.check_in_booking(uuid, text, timestamptz)', 'execute'),
+  has_function_privilege('service_role', 'public.check_in_booking(uuid, text, timestamptz, uuid)', 'execute'),
   'service_role can check in'
 );
 select ok(
-  not has_function_privilege('anon', 'public.mark_booking_no_show(uuid, text, timestamptz)', 'execute'),
+  not has_function_privilege('anon', 'public.mark_booking_no_show(uuid, text, timestamptz, uuid)', 'execute'),
   'anonymous cannot mark no-show'
 );
 select ok(
-  has_function_privilege('service_role', 'public.mark_booking_no_show(uuid, text, timestamptz)', 'execute'),
+  has_function_privilege('service_role', 'public.mark_booking_no_show(uuid, text, timestamptz, uuid)', 'execute'),
   'service_role can mark no-show'
 );
 

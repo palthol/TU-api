@@ -18,21 +18,21 @@ const MISSING_SESSION = 'dddddddd-4444-4444-8444-444444444444';
 const MISSING_PARTICIPANT = 'eeeeeeee-5555-4555-8555-555555555555';
 
 const financeStaff = {
-  id: '11111111-1111-1111-1111-111111111111',
+  id: '11111111-1111-4111-8111-111111111111',
   email: 'finance@example.com',
   displayName: 'Finance',
   role: 'finance',
   authMethod: AUTH_METHOD.STAFF_KEY,
-  actorLabel: 'staff:11111111-1111-1111-1111-111111111111',
+  actorLabel: 'staff:11111111-1111-4111-8111-111111111111',
 };
 
 const deskStaff = {
-  id: '22222222-2222-2222-2222-222222222222',
+  id: '22222222-2222-4222-8222-222222222222',
   email: 'desk@example.com',
   displayName: 'Desk',
   role: 'front_desk',
   authMethod: AUTH_METHOD.STAFF_KEY,
-  actorLabel: 'staff:22222222-2222-2222-2222-222222222222',
+  actorLabel: 'staff:22222222-2222-4222-8222-222222222222',
 };
 
 const LATE_CANCEL_MS = 3 * 60 * 60 * 1000;
@@ -72,7 +72,7 @@ function createBookingFixture() {
     return null;
   }
 
-  function bookSession({ p_session_id, p_participant_id, p_actor }) {
+  function bookSession({ p_session_id, p_participant_id, p_actor, p_staff_user_id }) {
     const session = sessions.get(p_session_id);
     if (!session) return rpcError('session_not_found');
     if (session.cancelled_at) return rpcError('booking_closed');
@@ -100,15 +100,19 @@ function createBookingFixture() {
       no_show_at: null,
       promoted_at: null,
       created_by: p_actor ?? null,
+      booked_by: p_staff_user_id ?? null,
       cancelled_by: null,
+      cancelled_by_label: null,
       checked_in_by: null,
+      checked_in_by_label: null,
       no_show_by: null,
+      no_show_by_label: null,
     };
     bookings.set(row.id, row);
     return { data: clone(row), error: null };
   }
 
-  function cancelBooking({ p_booking_id, p_actor }) {
+  function cancelBooking({ p_booking_id, p_actor, p_staff_user_id }) {
     const row = bookings.get(p_booking_id);
     if (!row) return rpcError('booking_not_found');
     if (row.status === 'cancelled' || row.status === 'late_cancelled') {
@@ -125,7 +129,8 @@ function createBookingFixture() {
       ...row,
       status,
       cancelled_at: now.toISOString(),
-      cancelled_by: p_actor ?? null,
+      cancelled_by: p_staff_user_id ?? null,
+      cancelled_by_label: p_actor ?? null,
       updated_at: now.toISOString(),
     };
     bookings.set(row.id, updated);
@@ -152,7 +157,7 @@ function createBookingFixture() {
     return { data: { booking: clone(updated), promoted: clone(promoted) }, error: null };
   }
 
-  function checkIn({ p_booking_id, p_actor }) {
+  function checkIn({ p_booking_id, p_actor, p_staff_user_id }) {
     const row = bookings.get(p_booking_id);
     if (!row) return rpcError('booking_not_found');
     if (row.status === 'attended') return { data: clone(row), error: null };
@@ -162,14 +167,15 @@ function createBookingFixture() {
       ...row,
       status: 'attended',
       checked_in_at: now,
-      checked_in_by: p_actor ?? null,
+      checked_in_by: p_staff_user_id ?? null,
+      checked_in_by_label: p_actor ?? null,
       updated_at: now,
     };
     bookings.set(row.id, updated);
     return { data: clone(updated), error: null };
   }
 
-  function markNoShow({ p_booking_id, p_actor }) {
+  function markNoShow({ p_booking_id, p_actor, p_staff_user_id }) {
     const row = bookings.get(p_booking_id);
     if (!row) return rpcError('booking_not_found');
     if (row.status === 'no_show') return { data: clone(row), error: null };
@@ -182,7 +188,8 @@ function createBookingFixture() {
       ...row,
       status: 'no_show',
       no_show_at: now,
-      no_show_by: p_actor ?? null,
+      no_show_by: p_staff_user_id ?? null,
+      no_show_by_label: p_actor ?? null,
       updated_at: now,
     };
     bookings.set(row.id, updated);
@@ -379,6 +386,7 @@ describe('admin scheduling-v2 bookings', () => {
     expect(first.status).toBe(200);
     expect(first.body.booking.status).toBe('booked');
     expect(first.body.booking.created_by).toBe('legacy_shared_key');
+    expect(first.body.booking.booked_by).toBeNull();
 
     const second = await request(app)
       .post(`/api/admin/scheduling-v2/sessions/${SESSION_ID}/bookings`)
@@ -571,6 +579,7 @@ describe('admin scheduling-v2 bookings', () => {
     expect(checkedIn.status).toBe(200);
     expect(checkedIn.body.booking.status).toBe('attended');
     expect(checkedIn.body.booking.checked_in_at).toBeTruthy();
+    expect(checkedIn.body.booking.checked_in_by).toBe('legacy_shared_key');
 
     const waitlistCheckIn = await request(app)
       .post(`/api/admin/scheduling-v2/bookings/${waitlisted.body.booking.id}/check-in`)
@@ -706,6 +715,7 @@ describe('admin scheduling-v2 bookings', () => {
     expect(desk.status).toBe(200);
     expect(desk.body.booking.status).toBe('booked');
     expect(desk.body.booking.created_by).toBe(deskStaff.actorLabel);
+    expect(desk.body.booking.booked_by).toBe(deskStaff.id);
   });
 
   it('accepts a cookie session and requires a CSRF origin on writes', async () => {
