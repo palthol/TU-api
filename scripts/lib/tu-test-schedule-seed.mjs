@@ -6,7 +6,7 @@
  * so tu-test-cleanup can remove them.
  */
 
-import { addDaysToIsoDate, nyCalendarDate } from '../../services/api/src/lib/gymTime.js';
+import { addDaysToIsoDate, nyWeekStart } from '../../services/api/src/lib/gymTime.js';
 import { tuTestDisplayName, tuTestEmail, tuTestRunNote } from './tu-test-data.mjs';
 
 export const WAITLIST_CLASS_CAPACITY = 2;
@@ -109,7 +109,10 @@ export async function seedSchedulingV2(supabase, { runId, participantIds, actor 
 
   const catalog = schedulingClassCatalog(runId);
   const classesByKey = {};
-  const startDate = nyCalendarDate();
+  // Current Eastern Monday, not "today". Starting from a Tuesday/Sunday skips
+  // this week's Gi (Monday) session, so GET credits without session_id (this
+  // gym week) would show remaining=1 / consumed=0 after a next-week check-in.
+  const startDate = nyWeekStart();
   const endDate = addDaysToIsoDate(startDate, 27);
 
   for (const cls of catalog) {
