@@ -49,6 +49,11 @@ export function buildAdminReadChecks({ participantId, sessionId }) {
       name: 'bookings',
       path: `/api/admin/scheduling-v2/sessions/${encodeURIComponent(sessionId)}/bookings`,
     },
+    {
+      name: 'public-occurrences',
+      path: '/api/calendar/occurrences',
+      auth: false,
+    },
   ];
 }
 
@@ -87,9 +92,10 @@ export async function seedAdminReadFixtures(supabase, { runId }) {
 /**
  * @param {{ apiBase: string, adminKey: string, path: string }} opts
  */
-export async function getAdminJson({ apiBase, adminKey, path, method = 'GET', body }) {
+export async function getAdminJson({ apiBase, adminKey, path, method = 'GET', body, auth = true }) {
   const url = `${apiBase}${path}`;
-  const headers = { 'x-admin-key': adminKey };
+  const headers = {};
+  if (auth !== false) headers['x-admin-key'] = adminKey;
   const init = { method, headers };
   if (body !== undefined) {
     headers['content-type'] = 'application/json';
@@ -142,10 +148,18 @@ export async function runAdminReadChecks({ apiBase, adminKey, participantId, ses
       path: check.path,
       method: check.method,
       body: check.body,
+      auth: check.auth,
     });
     results.push({ name: check.name, ...got });
     if (!isSuccessfulAdminRead(got)) {
       failures.push(describeReadFailure({ name: check.name, ...got }));
+    } else if (check.name === 'public-occurrences') {
+      const first = Array.isArray(got.body?.occurrences) ? got.body.occurrences[0] : null;
+      if (!first || !Object.hasOwn(first, 'session_id') || !Object.hasOwn(first, 'open_spots')) {
+        failures.push(
+          `public-occurrences missing session_id or open_spots on first occurrence`,
+        );
+      }
     }
   }
 

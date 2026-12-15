@@ -228,12 +228,12 @@ Full request/response contracts: [admin-api.md](./admin-api.md) § Scheduling.
 | `GET /api/admin/reporting/views/participant-entitlements` | Per-participant entitlement snapshot |
 | `POST /api/admin/billing/per-class/charge-from-attendance` | Creates charge **given** `attendance_record_id` |
 
-**Scheduling v2 (schema applied in production):** admin CRUD on `classes` via `/api/admin/scheduling-v2/classes`; admin CRUD on `session_content` via `/api/admin/scheduling-v2/sessions/:sessionId/content`; staff booking via `/api/admin/scheduling-v2/sessions/:sessionId/bookings` (create/cancel/check-in/no-show); public `GET /api/calendar/classes` lists active classes; public `GET /api/calendar/occurrences` expands the next 14 gym-local days and may attach `visibility=public` content only. `sessions.class_id` optionally links a scheduled session to a class. `members` content is stored and not served until member auth. Bookings attach to existing `sessions` rows. Staff may materialize weekly `classes` into `sessions` via `POST /api/admin/scheduling-v2/generate-sessions` (in-repo; production apply of `20261215120000` needs owner OK). Member self-booking stays stubbed (`501`).
+**Scheduling v2 (schema applied in production):** admin CRUD on `classes` via `/api/admin/scheduling-v2/classes`; admin CRUD on `session_content` via `/api/admin/scheduling-v2/sessions/:sessionId/content`; staff booking via `/api/admin/scheduling-v2/sessions/:sessionId/bookings` (create/cancel/check-in/no-show); public `GET /api/calendar/classes` lists active classes; public `GET /api/calendar/occurrences` expands the next 14 gym-local days, attaches `session_id` / `open_spots` when a class session exists, and may attach `visibility=public` content only. `sessions.class_id` optionally links a scheduled session to a class. `members` content is stored and not served until member auth. Bookings attach to existing `sessions` rows. Staff may materialize weekly `classes` into `sessions` via `POST /api/admin/scheduling-v2/generate-sessions` (in-repo; production apply of `20261215120000` needs owner OK). Member self-booking stays stubbed (`501`).
 
 **Still missing (future):**
 
 - Scheduling v2 class-types / instructors as separate entities
-- Public occurrence `session_id` and open spots (Release 2 SCH-3)
+- Staff UUID actor columns on bookings (Release 2 AUTH-2)
 - Member self-booking (after A4)
 - Hard-delete of v1 sessions (by design, cancel is soft-only)
 

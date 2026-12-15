@@ -1791,6 +1791,8 @@ Per-IP rate limit (default **60 / 15 minutes**, env `CALENDAR_OCCURRENCES_RATE_L
 
 Optional `Authorization: Bearer …` is accepted and ignored. It does not reveal `members` or `staff` session content.
 
+Each occurrence includes `session_id` and `open_spots` when a unique non-cancelled `sessions` row matches `class_id` + `starts_at`. Unmaterialized (or ambiguous) occurrences have `session_id: null` and `open_spots` equal to class `capacity`. `open_spots` is `max(0, capacity - occupied)` for a matched session; waitlisted rows do not occupy a seat. Occupying statuses are `booked`, `attended`, and `no_show`.
+
 When exactly one non-cancelled `sessions` row shares an occurrence's `starts_at` and its `session_label` equals the class `name`, and that session's `session_content.visibility` is `public`, the occurrence includes:
 
 ```json
@@ -1822,13 +1824,15 @@ Otherwise the occurrence has no `content` key. `staff` and `members` rows are no
       "capacity": 16,
       "gym_date": "2026-11-09",
       "starts_at": "2026-11-10T00:00:00.000Z",
-      "ends_at": "2026-11-10T01:30:00.000Z"
+      "ends_at": "2026-11-10T01:30:00.000Z",
+      "session_id": "uuid or null",
+      "open_spots": 16
     }
   ]
 }
 ```
 
-There is no booking field, no roster, and no reserved seat count. `starts_at` / `ends_at` are UTC instants.
+There is no roster and no waitlist names. `starts_at` / `ends_at` are UTC instants.
 
 **Errors:** `500` — `supabase_not_configured` / `server_error`; `429` — `rate_limited`
 

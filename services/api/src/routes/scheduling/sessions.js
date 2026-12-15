@@ -1,7 +1,8 @@
 import { parsePagination, parseIsoDate, parseUuid } from '../../lib/adminRequestValidation.js';
 import { sendDatabaseError } from '../../lib/exposeSupabaseError.js';
 import { addDaysToIsoDate, nyCalendarDate } from '../../lib/gymTime.js';
-import { effectiveCapacity, OCCUPYING_STATUSES } from './bookings.js';
+import { OCCUPYING_STATUSES } from '../../lib/bookingStatuses.js';
+import { effectiveCapacity } from './bookings.js';
 
 export const SESSION_LIST_COLUMNS =
   'id, starts_at, ends_at, session_label, schedule_template_id, class_id, capacity, notes, cancelled_at, created_at, updated_at';

@@ -77,7 +77,7 @@ in [deployment.md](./deployment.md) and `services/api/.env.example`.
   `GET/POST /api/member/bookings`,
   `GET /api/member/me`.
   Release 2 SCH-1/SCH-2 add staff generate-sessions and v2 session list/cancel; remaining stubs stay unless the owner picks them.
-- Next product slice after SCH-2 is public open spots + session id on the 14-day schedule (SCH-3). See [release-process.md](./release-process.md) and [work-queue/README.md](../work-queue/README.md).
+- Next product slice after SCH-3 is staff actor columns on bookings (AUTH-2). See [release-process.md](./release-process.md) and [work-queue/README.md](../work-queue/README.md).
 
 ## Verification baseline
 

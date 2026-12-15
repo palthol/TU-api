@@ -23,7 +23,7 @@ This repository owns the **backend** for scheduling. Front-ends live in sibling 
 
 - Migration `20261101100000_scheduling_v2_classes.sql` (applied in production).
 - Admin: `GET/POST /api/admin/scheduling-v2/classes`, `GET/PATCH/DELETE /api/admin/scheduling-v2/classes/:classId`.
-- Public: `GET /api/calendar/occurrences` — active weekly classes expanded for the next 14 gym-local calendar days. Already-ended occurrences and spring-forward nonexistent wall times are omitted. Capacity is returned; there is no booked count and no booking endpoint.
+- Public: `GET /api/calendar/occurrences` — active weekly classes expanded for the next 14 gym-local calendar days. Already-ended occurrences and spring-forward nonexistent wall times are omitted. Each occurrence includes `capacity`, `session_id` (null until materialized), and `open_spots`.
 - `start_time` is **America/New_York wall-clock**. Conversion to UTC uses `gymTime` (earlier instant on fall-back).
 - `day_of_week` is ISO-8601 (`1` = Monday … `7` = Sunday). `recurrence` is `weekly` only.
 
@@ -83,7 +83,7 @@ This slice books against **existing `sessions` rows**, not computed class occurr
 
 Rollback (do not run against production unless an owner explicitly authorizes it): drop the four RPCs and helpers, drop `public.bookings`, drop `sessions.capacity`, restore `preserve_session_cancelled_at` to the `20261113175150` body (no `capacity` compare).
 
-**Release 2 remaining:** public 14-day schedule open spots + session id (SCH-3). The remaining `501 not_implemented` stubs (`class-types`, `instructors`, v2 session create/patch, calendar class-types/sessions, member bookings, member `/me`) stay stubbed unless the owner picks them.
+**Release 2 remaining:** staff actor columns on bookings (AUTH-2). The remaining `501 not_implemented` stubs (`class-types`, `instructors`, v2 session create/patch, calendar class-types/sessions, member bookings, member `/me`) stay stubbed unless the owner picks them.
 
 ## Stable error keys (reserved)
 

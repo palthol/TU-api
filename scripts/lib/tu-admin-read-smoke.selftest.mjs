@@ -34,6 +34,7 @@ assert.deepEqual(
     'v2-sessions',
     'generate-sessions-from-classes',
     'bookings',
+    'public-occurrences',
   ],
 );
 
@@ -48,6 +49,8 @@ assert.ok(PGRST201_READ_PATHS.includes('/api/admin/billing/enrollment-board'));
 assert.ok(PGRST201_READ_PATHS.includes('/api/admin/billing/subscriptions/current'));
 assert.ok(checks.find((c) => c.name === 'subscriptions-current').path.includes(participantId));
 assert.ok(checks.find((c) => c.name === 'bookings').path.includes(sessionId));
+assert.equal(checks.find((c) => c.name === 'public-occurrences').auth, false);
+assert.equal(checks.find((c) => c.name === 'public-occurrences').path, '/api/calendar/occurrences');
 assert.equal(checks.find((c) => c.name === 'generate-sessions-from-classes').method, 'POST');
 assert.equal(
   checks.find((c) => c.name === 'generate-sessions-from-classes').path,

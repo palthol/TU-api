@@ -1,5 +1,6 @@
 import { parsePagination, parseUuid } from '../../lib/adminRequestValidation.js';
 import { sendDatabaseError } from '../../lib/exposeSupabaseError.js';
+import { OCCUPYING_STATUSES } from '../../lib/bookingStatuses.js';
 
 export const BOOKING_COLUMNS =
   'id, session_id, participant_id, status, created_at, updated_at, cancelled_at, checked_in_at, no_show_at, promoted_at, created_by, cancelled_by, checked_in_by, no_show_by';
@@ -13,7 +14,7 @@ const STATUS_RANK = {
   late_cancelled: 5,
 };
 
-export const OCCUPYING_STATUSES = new Set(['booked', 'attended', 'no_show']);
+export { OCCUPYING_STATUSES };
 
 function actorLabel(req) {
   const label = req.staff?.actorLabel;
