@@ -3,7 +3,7 @@
  * Production targets are the caller's responsibility (assertNonProductionTargets).
  */
 
-import { nyCalendarDate } from '../../services/api/src/lib/gymTime.js';
+import { addDaysToIsoDate, nyCalendarDate } from '../../services/api/src/lib/gymTime.js';
 import { tuTestRunNote } from './tu-test-data.mjs';
 import { ensureFakePeople, seedSchedulingV2 } from './tu-test-schedule-seed.mjs';
 
@@ -23,10 +23,15 @@ export const PGRST201_READ_PATHS = Object.freeze([
 ]);
 
 /**
- * @param {{ participantId: string, sessionId: string }} ids
+ * @param {{ participantId: string, sessionId: string, unlimitedParticipantId?: string }} ids
  */
-export function buildAdminReadChecks({ participantId, sessionId }) {
-  return [
+export function buildAdminReadChecks({
+  participantId,
+  sessionId,
+  unlimitedParticipantId,
+  bookingId,
+}) {
+  const checks = [
     { name: 'enrollment-board', path: '/api/admin/billing/enrollment-board' },
     {
       name: 'subscriptions-current',
@@ -50,35 +55,85 @@ export function buildAdminReadChecks({ participantId, sessionId }) {
       path: `/api/admin/scheduling-v2/sessions/${encodeURIComponent(sessionId)}/bookings`,
     },
     {
+      name: 'class-credits',
+      path: `/api/admin/scheduling-v2/participants/${encodeURIComponent(participantId)}/credits`,
+    },
+    bookingId
+      ? {
+          name: 'check-in-waiver-warning',
+          method: 'POST',
+          path: `/api/admin/scheduling-v2/bookings/${encodeURIComponent(bookingId)}/check-in`,
+        }
+      : null,
+    {
+      name: 'attendance-report',
+      path: `/api/admin/scheduling-v2/reports/attendance?from=${encodeURIComponent(nyCalendarDate())}&to=${encodeURIComponent(addDaysToIsoDate(nyCalendarDate(), 27))}`,
+    },
+    {
+      name: 'participant-report',
+      path: `/api/admin/scheduling-v2/reports/participants?from=${encodeURIComponent(nyCalendarDate())}&to=${encodeURIComponent(addDaysToIsoDate(nyCalendarDate(), 27))}`,
+    },
+    {
       name: 'public-occurrences',
       path: '/api/calendar/occurrences',
       auth: false,
     },
   ];
+  if (unlimitedParticipantId) {
+    checks.splice(
+      checks.findIndex((c) => c.name === 'public-occurrences'),
+      0,
+      {
+        name: 'class-credits-unlimited',
+        path: `/api/admin/scheduling-v2/participants/${encodeURIComponent(unlimitedParticipantId)}/credits`,
+      },
+    );
+  }
+  return checks.filter(Boolean);
 }
 
-export async function seedAdminReadFixtures(supabase, { runId }) {
-  const people = await ensureFakePeople(supabase, { runId, existing: [], needed: 3 });
+async function enrollNamedPlan(supabase, { accountId, participantId, planName, runId }) {
   const { data: plan, error: planErr } = await supabase
     .from('plan_definitions')
     .select('id')
-    .eq('name', 'Basic Group Plan')
+    .eq('name', planName)
     .eq('is_active', true)
     .maybeSingle();
   if (planErr || !plan?.id) {
-    throw new Error('Could not load plan_definitions "Basic Group Plan". Run supabase db reset --local.');
+    throw new Error(`Could not load plan_definitions "${planName}". Run supabase db reset --local.`);
   }
-
-  const first = people[0];
   const { error: subErr } = await supabase.from('subscriptions').insert({
-    account_id: first.accountId,
-    participant_id: first.participantId,
+    account_id: accountId,
+    participant_id: participantId,
     plan_definition_id: plan.id,
     status: 'active',
     starts_at: nyCalendarDate(),
     notes: tuTestRunNote(runId),
   });
-  if (subErr) throw new Error(`subscription insert: ${subErr.message}`);
+  if (subErr) throw new Error(`subscription insert (${planName}): ${subErr.message}`);
+  return plan.id;
+}
+
+export async function seedAdminReadFixtures(supabase, { runId }) {
+  const people = await ensureFakePeople(supabase, { runId, existing: [], needed: 3 });
+  const limitedPlanId = await enrollNamedPlan(supabase, {
+    accountId: people[0].accountId,
+    participantId: people[0].participantId,
+    planName: 'Basic Group Plan',
+    runId,
+  });
+  const unlimitedPlanId = await enrollNamedPlan(supabase, {
+    accountId: people[1].accountId,
+    participantId: people[1].participantId,
+    planName: 'Unlimited Group Plan',
+    runId,
+  });
+  await enrollNamedPlan(supabase, {
+    accountId: people[2].accountId,
+    participantId: people[2].participantId,
+    planName: 'Core Group Plan',
+    runId,
+  });
 
   const v2 = await seedSchedulingV2(supabase, {
     runId,
@@ -86,7 +141,12 @@ export async function seedAdminReadFixtures(supabase, { runId }) {
     actor: 'tu-admin-read-smoke',
   });
 
-  return { people, planId: plan.id, scheduling: v2 };
+  return {
+    people,
+    planId: limitedPlanId,
+    unlimitedPlanId,
+    scheduling: v2,
+  };
 }
 
 /**
@@ -136,8 +196,21 @@ export function isSuccessfulAdminRead({ status, body }) {
   return true;
 }
 
-export async function runAdminReadChecks({ apiBase, adminKey, participantId, sessionId, supabase }) {
-  const checks = buildAdminReadChecks({ participantId, sessionId });
+export async function runAdminReadChecks({
+  apiBase,
+  adminKey,
+  participantId,
+  sessionId,
+  unlimitedParticipantId,
+  bookingId,
+  supabase,
+}) {
+  const checks = buildAdminReadChecks({
+    participantId,
+    sessionId,
+    unlimitedParticipantId,
+    bookingId,
+  });
   const failures = [];
   const results = [];
 
@@ -158,6 +231,35 @@ export async function runAdminReadChecks({ apiBase, adminKey, participantId, ses
       if (!first || !Object.hasOwn(first, 'session_id') || !Object.hasOwn(first, 'open_spots')) {
         failures.push(
           `public-occurrences missing session_id or open_spots on first occurrence`,
+        );
+      }
+    } else if (check.name === 'class-credits') {
+      const credits = got.body?.credits;
+      if (
+        credits?.mode !== 'limited' ||
+        credits?.weekly_limit !== 1 ||
+        credits?.remaining !== 0 ||
+        credits?.consumed !== 1
+      ) {
+        failures.push(
+          `class-credits expected limited weekly_limit=1 remaining=0 consumed=1, got mode=${credits?.mode} weekly_limit=${credits?.weekly_limit} remaining=${credits?.remaining} consumed=${credits?.consumed}`,
+        );
+      }
+    } else if (check.name === 'check-in-waiver-warning') {
+      if (got.body?.booking?.status !== 'attended' || got.body?.waiver_warning !== true) {
+        failures.push(
+          `check-in-waiver-warning expected attended + waiver_warning=true, got status=${got.body?.booking?.status} waiver_warning=${got.body?.waiver_warning}`,
+        );
+      }
+    } else if (check.name === 'attendance-report' || check.name === 'participant-report') {
+      if (!Array.isArray(got.body?.rows)) {
+        failures.push(`${check.name} missing rows array`);
+      }
+    } else if (check.name === 'class-credits-unlimited') {
+      const credits = got.body?.credits;
+      if (credits?.mode !== 'unlimited' || credits?.remaining != null) {
+        failures.push(
+          `class-credits-unlimited expected unlimited remaining=null, got mode=${credits?.mode} remaining=${credits?.remaining}`,
         );
       }
     }

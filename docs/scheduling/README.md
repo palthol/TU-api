@@ -16,7 +16,8 @@ This repository owns the **backend** for scheduling. Front-ends live in sibling 
 - **A3 (landed)**: `session_content` (staff notes + HTTPS video link + visibility: staff/members/public; default staff) attached to `sessions`. See the A3 contract below.
 - **A4**: member login via Terpsichora Supabase magic-link JWT (separate Supabase project from TU-api). Verify against Terpsichora JWKS/issuer configured by env.
 - **Staff booking (landed)**: staff-operated `bookings` on existing `sessions` rows. See the staff booking contract below.
-- **SCH-1 (this slice)**: staff `POST /api/admin/scheduling-v2/generate-sessions` materializes active weekly `classes` into `sessions` for the next 4 Eastern weeks. Idempotent unique `(class_id, starts_at)`. No scheduler. Migration `20261215120000` needs owner OK before production apply.
+- **SCH-1 (landed)**: staff `POST /api/admin/scheduling-v2/generate-sessions` materializes active weekly `classes` into `sessions` for the next 4 Eastern weeks. Idempotent unique `(class_id, starts_at)`. No scheduler. Migration `20261215120000` is applied in production.
+- **SCH-5 (this slice)**: class credits from existing `plan_entitlements` + `entitlement_credits`. 1 credit = 1 class. Unlimited matching group entitlements never use credits. Limited weekly quantity resets every America/New_York Monday. Staff can adjust with a reason and staff actor. Migration `20261215140000` needs owner OK before production apply.
 - **A5–A10**: follow-on lanes per the scheduling plan (defined in their task briefs). Member self-booking waits on A4.
 
 ## A1 contract (landed)
@@ -74,7 +75,7 @@ This slice books against **existing `sessions` rows**, not computed class occurr
 - Migration `20261113190000_scheduling_v2_bookings.sql` (applied in production). Filename is after `20261113175150` and outside the reserved A4–A10 timestamps.
 - `public.bookings` links `session_id` + `participant_id`. Statuses: `booked`, `waitlisted`, `cancelled`, `late_cancelled`, `attended`, `no_show`. One active row per participant per session (`booked` / `waitlisted` / `attended` / `no_show`). Cancelled rows stay as history; the participant may rebook.
 - Seat cap is `sessions.capacity` when set, otherwise `classes.capacity`. Neither set → `capacity_not_configured`. Occupying statuses are `booked`, `attended`, and `no_show`. A full session waitlists new bookings in FIFO (`created_at`, `id`).
-- `book_session`, `cancel_booking`, `check_in_booking`, and `mark_booking_no_show` are `service_role` execute-only. They lock the session row so concurrent books and cancel+promote do not overfill. This slice writes **no charges and no credit holds**. Statuses are the later hook: booked/promoted → hold, attended → consume, cancelled → release, late_cancelled / no_show → penalty or consume. AUTH-2 stores `staff_users.id` on `booked_by` / `cancelled_by` / `checked_in_by` / `no_show_by` (text labels moved to `*_label`). Migration `20261215130000` needs owner OK before production apply.
+- `book_session`, `cancel_booking`, `check_in_booking`, and `mark_booking_no_show` are `service_role` execute-only. They lock the session row so concurrent books and cancel+promote do not overfill. AUTH-2 stores `staff_users.id` on `booked_by` / `cancelled_by` / `checked_in_by` / `no_show_by` (text labels moved to `*_label`). Migration `20261215130000` is applied in production. SCH-6 holds a class credit on booked/promoted limited rows, consumes it at check-in, and releases it on early cancel.
 - Cancel more than 3 **elapsed** hours before `starts_at` is `cancelled`. At or inside 3 hours (including exactly 3h) is `late_cancelled`. Both free the spot. `starts_at` is timestamptz, so DST is already encoded; do not subtract gym-local wall-clock hours. Cancelling a booked row auto-promotes the oldest waitlisted row. Cancelling a waitlisted row does not. A promotion posts a first-name-only notice to `DISCORD_WEBHOOK_URL` (same helper as the daily digest). Webhook errors are fail-soft and never fail the cancel.
 - Check-in marks `attended`. No-show is allowed at or after `starts_at` and does not promote the waitlist.
 - Admin (existing `requireAdmin` gate and scheduling RBAC: owner and `front_desk` write, `finance` read-only): `GET /api/admin/scheduling-v2/sessions`, `POST .../sessions/:sessionId/cancel`, `GET/POST /api/admin/scheduling-v2/sessions/:sessionId/bookings`, `POST /api/admin/scheduling-v2/bookings/:bookingId/cancel`, `.../check-in`, `.../no-show`. No public or member booking routes. v2 session create/patch stay `501`. Optional `sessions.capacity` is accepted on the existing v1 session create/patch.
@@ -83,7 +84,57 @@ This slice books against **existing `sessions` rows**, not computed class occurr
 
 Rollback (do not run against production unless an owner explicitly authorizes it): drop the four RPCs and helpers, drop `public.bookings`, drop `sessions.capacity`, restore `preserve_session_cancelled_at` to the `20261113175150` body (no `capacity` compare).
 
-**Release 2 remaining:** none in this stack. The remaining `501 not_implemented` stubs (`class-types`, `instructors`, v2 session create/patch, calendar class-types/sessions, member bookings, member `/me`) stay stubbed unless the owner picks them.
+## SCH-5 contract (this slice)
+
+- Migration `20261215140000_class_credits.sql` (needs owner OK before production apply).
+- Reuses `plan_entitlements` (limited/unlimited, `calendar_week`, Monday, `applies_to` weekday/open_mat) and `entitlement_credits`. Does not create a second ledger. Affiliate money RPCs are untouched.
+- `gym_week_start(timestamptz)` is the ISO Monday of the America/New_York calendar date.
+- `class_credit_kind(session)` is `open_mat` when the session label or class name ILIKE `%open mat%`, otherwise `weekday`. Not every Sunday class.
+- Matching: `applies_to` null, or equal to kind, or equal to session label / class name. A matching unlimited entitlement beats a limited one.
+- Remaining for limited = `max(0, weekly_limit + week-scoped group/session adjustments − spent)`. `spent` is held + consumed bookings this gym week and kind. Week-scoped adjustments (`week_start` set) reset next Monday. Rows with null `week_start` are rolling bonuses until `expires_at`.
+- Negative adjustments are allowed; remaining floors at 0. HTTP adjustments are always week-scoped.
+- Admin: `GET /api/admin/scheduling-v2/participants/:participantId/credits`, `POST .../credits/adjust`. Owner and `front_desk` write; `finance` read-only.
+- `can_attend_group_session` / v1 `participant_entitlement_status` stay for v1 attendance. Access overrides are flagged on GET and do not skip credits yet.
+
+Rollback (do not run against production unless an owner explicitly authorizes it): drop the new RPCs, drop `entitlement_credits.issued_by` / `week_start`, restore `check_entitlement_credit_quantity` to `quantity > 0`.
+
+## SCH-6 contract (this slice)
+
+- Migration `20261215150000_booking_credit_holds.sql` (needs owner OK before production apply).
+- `bookings.credit_state`: `none` | `held` | `consumed` | `released`.
+- Limited `booked` holds one credit of that session's kind for the session's Eastern week. Waitlist is `none` until promoted.
+- Check-in: `held` → `consumed`. Early cancel (`cancelled`, >3 elapsed hours): `held` → `released`. Late cancel and no-show consume (SCH-7).
+- `409 no_credit` when a limited participant has remaining 0 and `override` is not true. Override and access overrides book as `none`.
+- Auto-promotion skips waitlisted people who would be `no_credit`; they stay waitlisted. The next eligible person is promoted.
+- HTTP: `POST .../bookings` body `{ participant_id, override? }`. Roster rows include `credit_state`.
+
+Rollback (do not run against production unless an owner explicitly authorizes it): restore the SCH-5 `class_credit_spent` stub and the AUTH-2 booking RPC bodies, drop `bookings.credit_state`.
+
+## SCH-7 contract (this slice)
+
+- Migration `20261215160000_late_cancel_no_show_credits.sql` (needs owner OK before production apply).
+- A held credit is **consumed** when status becomes `late_cancelled` or `no_show` (and still consumed on `attended`). Early `cancelled` still **releases**.
+- Implemented as `BEFORE UPDATE` trigger `bookings_apply_credit_outcome` so the AUTH-2 / SCH-6 RPC signatures stay put.
+- Remaining stays reduced after late cancel or no-show (`spent` includes `consumed`).
+
+Rollback (do not run against production unless an owner explicitly authorizes it): drop the trigger and function.
+
+## SCH-11 contract (this slice)
+
+- No migration. API-only.
+- `POST /api/admin/scheduling-v2/bookings/:bookingId/check-in` adds `waiver_warning` (boolean). `true` when the participant has no `waivers` row.
+- Check-in never blocks on a missing waiver. Waiver lookup errors fail-soft to `waiver_warning: true`.
+- Placeholders typically have no waiver and therefore warn.
+
+## SCH-9 contract (this slice)
+
+- No migration. Read-only staff reports.
+- `GET /api/admin/scheduling-v2/reports/attendance?from=&to=` — per session: booked, checked in, no-shows, late cancels.
+- `GET /api/admin/scheduling-v2/reports/participants?from=&to=` — per participant: classes attended, credits used (`consumed`).
+- Inclusive `YYYY-MM-DD` window on `sessions.starts_at` (UTC day bounds, same as v2 session list). Default last 14 gym days. Max 92 days.
+- Finance may read. No writes.
+
+**Release 3 remaining after this slice:** none in this stack. The remaining `501 not_implemented` stubs (`class-types`, `instructors`, v2 session create/patch, calendar class-types/sessions, member bookings, member `/me`) stay stubbed. None of those belong to credits or reports.
 
 ## Stable error keys (reserved)
 
@@ -105,6 +156,13 @@ front-ends can rely on stable behavior:
 - `participant_not_found`
 - `capacity_not_configured`
 - `unauthorized_member`
+- `invalid_quantity`
+- `invalid_reason`
+- `invalid_week_start`
+- `invalid_from`
+- `invalid_to`
+- `range_too_long`
+- `end_must_be_on_or_after_start`
 
 ## Reserved migration timestamps (future PRs only)
 

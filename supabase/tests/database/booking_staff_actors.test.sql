@@ -35,15 +35,15 @@ select fk_ok(
 );
 
 select ok(
-  not has_function_privilege('anon', 'public.book_session(uuid, uuid, text, timestamptz, uuid)', 'execute'),
+  not has_function_privilege('anon', 'public.book_session(uuid, uuid, text, timestamptz, uuid, boolean)', 'execute'),
   'anonymous cannot book sessions'
 );
 select ok(
-  not has_function_privilege('authenticated', 'public.book_session(uuid, uuid, text, timestamptz, uuid)', 'execute'),
+  not has_function_privilege('authenticated', 'public.book_session(uuid, uuid, text, timestamptz, uuid, boolean)', 'execute'),
   'authenticated cannot book sessions'
 );
 select ok(
-  has_function_privilege('service_role', 'public.book_session(uuid, uuid, text, timestamptz, uuid)', 'execute'),
+  has_function_privilege('service_role', 'public.book_session(uuid, uuid, text, timestamptz, uuid, boolean)', 'execute'),
   'service_role can book sessions'
 );
 select ok(

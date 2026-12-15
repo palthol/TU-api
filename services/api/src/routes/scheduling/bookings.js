@@ -5,7 +5,7 @@ import { AUTH_METHOD } from '../../lib/staffAuth.js';
 import { notifyWaitlistPromotion } from '../../lib/waitlistPromotionNotice.js';
 
 export const BOOKING_COLUMNS =
-  'id, session_id, participant_id, status, created_at, updated_at, cancelled_at, checked_in_at, no_show_at, promoted_at, created_by, booked_by, cancelled_by, cancelled_by_label, checked_in_by, checked_in_by_label, no_show_by, no_show_by_label';
+  'id, session_id, participant_id, status, credit_state, created_at, updated_at, cancelled_at, checked_in_at, no_show_at, promoted_at, created_by, booked_by, cancelled_by, cancelled_by_label, checked_in_by, checked_in_by_label, no_show_by, no_show_by_label';
 
 const STATUS_RANK = {
   booked: 0,
@@ -31,6 +31,21 @@ function staffUserId(req) {
   return parseUuid(req.staff.id);
 }
 
+/** True when the participant has at least one waivers row. Lookup errors fail-soft to a warning. */
+async function missingValidWaiver(supabase, participantId) {
+  if (!participantId) return true;
+  const { data, error } = await supabase
+    .from('waivers')
+    .select('id')
+    .eq('participant_id', participantId)
+    .limit(1);
+  if (error) {
+    console.error('check_in_booking.waiver_lookup', error?.message || error);
+    return true;
+  }
+  return !Array.isArray(data) || data.length === 0;
+}
+
 function textActor(row, labelKey, uuidKey) {
   const label = row?.[labelKey];
   if (typeof label === 'string' && label) return label;
@@ -46,6 +61,7 @@ function publicBooking(row) {
     session_id: row.session_id,
     participant_id: row.participant_id,
     status: row.status,
+    credit_state: row.credit_state ?? 'none',
     created_at: row.created_at,
     updated_at: row.updated_at,
     cancelled_at: row.cancelled_at ?? null,
@@ -181,6 +197,7 @@ export function registerAdminSchedulingV2BookingRoutes(router, { supabase } = {}
         p_participant_id: participantId,
         p_actor: actorLabel(req),
         p_staff_user_id: staffUserId(req),
+        p_override: req.body?.override === true,
       });
       if (error) {
         return sendDatabaseError(res, error, {
@@ -237,7 +254,12 @@ export function registerAdminSchedulingV2BookingRoutes(router, { supabase } = {}
       });
       if (error) return sendDatabaseError(res, error, { context: 'check_in_booking' });
 
-      return res.json({ ok: true, booking: publicBooking(data) });
+      const waiverWarning = await missingValidWaiver(supabase, data?.participant_id);
+      return res.json({
+        ok: true,
+        booking: publicBooking(data),
+        waiver_warning: waiverWarning,
+      });
     } catch (e) {
       console.error(e);
       return res.status(500).json({ ok: false, error: 'server_error' });
