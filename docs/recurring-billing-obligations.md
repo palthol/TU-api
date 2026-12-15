@@ -137,8 +137,11 @@ for their source. The new staff routes are documented in `admin-api.md`.
 
 ## Deployment gate / remaining validation
 
-The Worker remains undeployed with `triggers.crons = []`. Before separately
-approving deployment:
+The obligation generator is still unscheduled. `workers/billing-cron/` now
+targets plan-based `POST /api/admin/billing/autocharge-subscriptions` with
+`0 12 * * *` in wrangler; the Worker itself remains **undeployed**, and that
+HTTP route no-ops until `SUBSCRIPTION_AUTOCHARGE_ENABLED`. Before separately
+approving obligation rollout:
 
 - Review this migration and reconcile the actual migration history in the future
   authorized environment (the prior production snapshot is not a fresh check).

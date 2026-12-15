@@ -1,70 +1,56 @@
-# Cloudflare monthly-charge scheduler
+# Cloudflare subscription-autocharge scheduler
 
-> **Deployment gate remains closed.** Obligation billing is implemented locally
-> by migration `20260930063526`, but is not deployed or enabled. The checked-in
-> `wrangler.jsonc` has `"crons": []`. Do not configure a trigger, deploy this
-> Worker, apply production migrations, or activate production obligations as part
-> of this change.
+Daily Worker `tu-billing-cron` POSTs the dedicated API route:
 
-The intended schedule, after separate approval, is daily at **12:00 UTC**
-(`0 12 * * *`). The Worker calls the protected endpoint:
+`POST /api/admin/billing/autocharge-subscriptions`
 
-`POST /api/admin/billing/generate-monthly-charges`
+It holds only `CRON_SECRET` (and optional `API_BASE_URL`), never a Supabase
+service-role key or `ADMIN_API_KEY`. The API authenticates `x-cron-secret` and
+calls `generate_subscription_charges()` (anniversary `billing_day` /
+`next_charge_date`, unique `(subscription_id, period_start)`).
 
-It holds only `CRON_SECRET`, never a Supabase service-role key or
-`ADMIN_API_KEY`, and has no public HTTP billing endpoint. The API authenticates
-`x-cron-secret` and calls `generate_monthly_charges()` with no date override.
+**This PR does not deploy the Worker or create a Cloudflare resource.**
+`wrangler.jsonc` records the intended cron `0 12 * * *` UTC. Until an owner
+deploys the Worker, nothing ticks. After a deploy, the API still creates
+**nothing** until `SUBSCRIPTION_AUTOCHARGE_ENABLED` is `true` on the Render API
+service. A disabled tick is `{ ok: true, disabled: true, created: 0 }`.
 
-## Implemented billing semantics
+The obligation-era route `POST /api/admin/billing/generate-monthly-charges`
+is unchanged and is **not** what this Worker calls.
 
-The RPC uses the America/New_York business date and creates one charge per due
-**billing obligation and anchored period**, even when one payer owns multiple
-obligations. Amounts are agreed integer cents; participant plan prices and
-household membership do not multiply them. Month-end anchors clamp and recover
-the original day next month. Due dates and coverage boundaries survive delayed
-runs and retries. Fully missed periods are not automatically backfilled.
+## Owner enablement (names only; do not paste values)
 
-Uniqueness is obligation + coverage start, including voided rows. Paused, ended,
-draft, future-start, inactive-payer, and unconfigured legacy records do not bill.
-Legacy `subscriptions.automatic_billing_starts_at` is ignored by the new generator.
-There is no automatic obligation or charge backfill. The existing HTTP response
-shape is retained; obligation charges have `subscription_id: null`.
+Do not turn this on from an agent run.
 
-See [design](../../docs/recurring-billing-obligations.md) and
-[contracts](../../docs/admin-api.md).
+1. Confirm whether production already runs pg_cron job
+   `generate_subscription_charges_daily` (installed by migration
+   `20261201234420` only when the extension exists). Two schedulers are
+   still idempotent; Discord summaries fire only on the HTTP path.
+2. On the **Render API** web service, set (or confirm):
+   - `CRON_SECRET`
+   - `DISCORD_WEBHOOK_URL` (optional; missing webhook is fail-soft)
+   - `SUBSCRIPTION_AUTOCHARGE_ENABLED` — leave unset/`false` until you want
+     charges. Set to `true` (or `1` / `yes` / `on`) to allow writes.
+3. In Cloudflare, create/deploy Worker `tu-billing-cron` from this directory:
+   - Secret: `CRON_SECRET` (same value as the API)
+   - Var: `API_BASE_URL` = `https://api.templeunderground.com` (already in
+     `wrangler.jsonc`)
+   - Cron trigger: `0 12 * * *` (already in `wrangler.jsonc`)
+4. Optional canary: deploy the Worker **before** setting the flag. Logs should
+   show `subscription_autocharge_disabled`. Then set the flag.
+5. Optional preflight without the Worker: owner/finance
+   `POST /api/admin/billing/generate-subscription-charges` with
+   `{ "dry_run": true }`, or the dedicated route with `dry_run: true` after the
+   flag is on.
 
-## Required gates before a future deployment
+To stop charges without undeploying: set `SUBSCRIPTION_AUTOCHARGE_ENABLED` to
+`false` (or unset it) on the API. To stop ticks: remove the Cloudflare cron
+or deploy with `"crons": []`.
 
-1. Review and merge the implementation through a separately authorized workflow.
-2. Verify the migration against an approved non-production Supabase stack and run
-   the API/PostgREST integration smoke plus concurrent generation/lifecycle tests.
-   Current local evidence is 191 API tests and 165 pgTAP assertions in isolated
-   WASM PostgreSQL; Docker was unavailable. This is not a live deployment proof.
-3. Complete sibling frontend adoption of the additive payer/charge reports and
-   explicit covered-entitlement route from migration `20261001080133`. Backend
-   Discord handlers now use charge-level balances; legacy member views retain
-   their contracts. Review reminder semantics and delivery limits, today-only
-   entitlement changes, and operator separation from paid legacy upgrades.
-4. Review each payer agreement, existing charge coverage, amount, first billing
-   boundary, participant/service description, and pause/cutover behavior. Accept
-   current-period-only recovery and manual handling of missed periods/proration.
-5. Under separate approval, reconcile production migration history, apply the
-   reviewed migration, and configure/activate only reviewed obligations. A schema
-   migration itself never enrolls existing accounts in recurring billing.
-6. Only after those checks and deployment approval, set matching `CRON_SECRET`
-   values on the API and Worker, verify `API_BASE_URL`, change `crons` to the
-   approved schedule, and deploy. No such action occurred in this work.
+## Semantics
 
-## Future operational verification
-
-Use non-production bindings while validating. After an approved production
-rollout, observe API `billing.generate_due_charges.succeeded` and Worker
-`billing_generation_succeeded` events. `created: 0` is a successful no-op.
-A `401` means the shared secret needs checking. Review generated obligation IDs
-via canonical charge rows rather than interpreting null subscription IDs as a
-failure.
-
-To stop a future deployed scheduler, disable its Cloudflare trigger or deploy a
-configuration with `"crons": []`. Pausing obligations stops their generation but
-does not void historical charges. This repository currently keeps the trigger
-list empty and does not deploy the Worker.
+Reuses `generate_subscription_charges(p_dry_run)`. Limited/monthly
+subscriptions due on the America/New_York business date get one charge at the
+plan price. Unlimited matching is not this RPC. Running twice the same day
+returns `created: 0`. Dry-run does not write and does not post Discord.
+Apply posts a first-name-free count + total to `DISCORD_WEBHOOK_URL`.

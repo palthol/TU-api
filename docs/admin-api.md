@@ -30,7 +30,7 @@ key.
 |--------|------|
 | **Auth** | Header `x-admin-key`: shared `ADMIN_API_KEY` (owner compatibility) or a personal staff key; **or** a valid `__Host-tu_admin_session` cookie for `ADMIN_EMAIL`. Missing/wrong → `401 { ok: false, error: "unauthorized" }`. Role denied → `403 { ok: false, error: "forbidden" }`. Cookie-auth mutations without an allowlisted `Origin` → `403 csrf_failed`. Authenticated actor is `req.staff`; mutating admin requests append `staff_audit_events`. Public `POST /api/webhooks/stripe` is **not** admin-authenticated; it verifies Stripe-Signature against `STRIPE_WEBHOOK_SECRET` (API-ADR-006). |
 | **Supabase** | Server uses **service role**; internal billing/affiliate RPCs (`record_payment`, `record_ledger_payment`, `create_invoice_from_open_charges`, `record_payment_refund`, `merge_participants`, `create_subscription`, `create_subscription_with_initial_payment`, `create_placeholder_participant`, `change_subscription_plan_no_charge`, `upgrade_subscription_prorated`, `upgrade_per_class_to_monthly`, `create_pay_per_class_charge`, `generate_monthly_charges`, `generate_subscription_charges`, `create_affiliation`, `record_payment_affiliate_credits`, `get_referrer_credit_balance`, `apply_credits_to_account`, `can_attend_group_session`) are **service_role execute only** (migrations `0007` through `0009`, `0020`, `20260916174649`, `20261124120000`, `20261201234413`, `20261201234416`, `20261201234420`, `20261201234424`, `20261212114236`). RPCs `change_subscription_plan_no_charge`, `record_ledger_payment`, `create_invoice_from_open_charges`, `generate_subscription_charges`, and `create_subscription_with_initial_payment` are applied in production (read-only check 2026-12-14). Anniversary `subscriptions.billing_day` is migration `20261212114245` (applied). Scheduling booking RPCs (`book_session`, `cancel_booking`, `check_in_booking`, `mark_booking_no_show`) are the same (`20261113190000`, applied). |
-| **Cron / scheduler calls** | Discord notification routes and `POST /api/admin/billing/generate-monthly-charges` also accept header `x-cron-secret` when **`CRON_SECRET`** is set on the API (in addition to `x-admin-key`). Scheduler calls authenticate as actor `cron`. Discord retains its Render Cron runbook; monthly billing uses the Cloudflare Worker source in `workers/billing-cron/`, not yet deployed/configured. |
+| **Cron / scheduler calls** | Discord notification routes, `POST /api/admin/billing/generate-monthly-charges`, and `POST /api/admin/billing/autocharge-subscriptions` also accept header `x-cron-secret` when **`CRON_SECRET`** is set on the API (in addition to `x-admin-key`). Scheduler calls authenticate as actor `cron`. Discord retains its Render Cron runbook. Plan-based subscription autocharge uses the Cloudflare Worker source in `workers/billing-cron/` (`0 12 * * *` UTC in `wrangler.jsonc`); the Worker is **not deployed**. The API no-ops until `SUBSCRIPTION_AUTOCHARGE_ENABLED` is true. |
 | **Idempotency** | `POST .../record-payment` and `POST .../payment-refunds` accept optional `idempotency_key` (unique when set); replays return the same `payment_id` + `receipt_id` or `refund_id`. Public `POST /api/waivers/submit` accepts optional `idempotency_key` (unique when set) and otherwise derives a stable intent key; replays return the original success envelope. Stripe webhooks use Stripe event ids plus `stripe:pi_<payment_intent_id>` / `stripe:re_<refund_id>` as `record_payment` / `record_payment_refund` keys. |
 | **Backdated charges** | When inserting charges manually (SQL or future endpoint), set `coverage_start`, `coverage_end`, and `due_at` to the real period; add a `notes` reason (e.g. entered after class) |
 | **Partial payments** | Sum of `payment_allocations` for a charge must not exceed **net due** from `view_charge_net` (`gross - affiliate credits - write-offs`). Sum of allocations per `payment_id` must not exceed `payments.amount_cents`. Enforce in app logic when building allocation UIs |
@@ -65,7 +65,7 @@ Existing route-specific keys are unchanged. Common ones include `unauthorized`, 
 
 Personal keys are issued by an `owner` via `POST /api/admin/staff` (plaintext returned once) or by inserting a SHA-256 `key_hash` with the service role. Dashboard/receipts keep sending `x-admin-key`; they do not read `VITE_ADMIN_API_KEY`.
 
-**Role matrix (mutations).** GET is allowed for every active role except `GET /api/admin/staff` (owner). Discord cron routes and `POST /billing/generate-monthly-charges` also accept `x-cron-secret` and skip the staff role matrix.
+**Role matrix (mutations).** GET is allowed for every active role except `GET /api/admin/staff` (owner). Discord cron routes, `POST /billing/generate-monthly-charges`, and `POST /billing/autocharge-subscriptions` also accept `x-cron-secret` and skip the staff role matrix.
 
 | Role | May mutate |
 | --- | --- |
@@ -722,7 +722,61 @@ curl -sS -X POST "$API/api/admin/billing/generate-subscription-charges" \
 
 Apply success uses `created` for inserted rows and `would_create: 0`. Failures: `400 invalid_dry_run`; `401` / `403`; `500 supabase_not_configured` / `internal_error`.
 
-A guarded `pg_cron` job `generate_subscription_charges_daily` (`15 5 * * *`) is installed by the same migration when the `pg_cron` extension exists; local stacks without it skip the schedule.
+A guarded `pg_cron` job `generate_subscription_charges_daily` (`15 5 * * *`) is installed by the same migration when the `pg_cron` extension exists; local stacks without it skip the schedule. That job bypasses `SUBSCRIPTION_AUTOCHARGE_ENABLED`; the HTTP scheduler below is the supported product path.
+
+### `POST /api/admin/billing/autocharge-subscriptions`
+
+Dedicated scheduler entry for plan-based recurrence. Same RPC as
+`POST /billing/generate-subscription-charges` (`generate_subscription_charges(p_dry_run)`).
+**Auth:** `x-admin-key` **or** `x-cron-secret` when `CRON_SECRET` is set (actor `cron`).
+Staff keys: **owner** and **finance** (not front_desk).
+
+**Off by default.** Unless `SUBSCRIPTION_AUTOCHARGE_ENABLED` is `true` / `1` / `yes` / `on`
+(case-insensitive), the handler returns a 200 no-op and does **not** call the RPC:
+
+```json
+{
+  "ok": true,
+  "disabled": true,
+  "ran_at": "ISO timestamp",
+  "dry_run": false,
+  "created": 0,
+  "would_create": 0,
+  "charge_ids": [],
+  "charges": [],
+  "total_cents": 0
+}
+```
+
+When the flag is on, `dry_run` is accepted in the JSON body or as `?dry_run=true`
+(same parser as the owner/finance route). Apply (`dry_run` omitted/false) writes
+through the existing unique `(subscription_id, period_start)` index; a second
+run the same day returns `created: 0`. Dry-run does not write and does not post
+Discord. After a real apply, the API posts a fail-soft staff Discord line with
+**count and dollar total only** (no member names) to `DISCORD_WEBHOOK_URL`.
+
+```json
+{
+  "ok": true,
+  "disabled": false,
+  "ran_at": "ISO timestamp",
+  "dry_run": false,
+  "created": 1,
+  "would_create": 0,
+  "charge_ids": ["uuid"],
+  "charges": [{ "charge_id": "uuid", "amount_cents": 10000 }],
+  "total_cents": 10000
+}
+```
+
+Failures: `400 invalid_dry_run`; `401` / `403`; `500 supabase_not_configured` /
+`internal_error`. Manual owner/finance generation is unchanged and is **not**
+gated by the env flag.
+
+Cloudflare Worker source `workers/billing-cron/` POSTs this route daily at
+`0 12 * * *` UTC. This repository does not deploy that Worker. Ticks are inert
+until the flag is on. Owner steps (env **names** only): `workers/billing-cron/README.md`
+and [deployment.md](./deployment.md#daily-subscription-autocharge-scheduler).
 
 ### `POST /api/admin/billing/generate-monthly-charges`
 
@@ -763,8 +817,9 @@ A unique obligation ID + period-start index includes voided charges, so retries
 cannot rebill a waived period. The legacy non-void subscription monthly-period
 index remains unchanged. See [obligation design](recurring-billing-obligations.md).
 
-**Deployment remains disabled:** Worker `triggers.crons` is empty. See
-`workers/billing-cron/README.md` for remaining validation and operator gates.
+The Cloudflare Worker no longer calls this obligation route. It now targets
+`POST /billing/autocharge-subscriptions`. Obligation generation stays
+owner/cron-callable here and is still empty in production.
 
 ### `GET /api/admin/billing/obligations`
 
