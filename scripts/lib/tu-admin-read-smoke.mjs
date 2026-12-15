@@ -25,7 +25,12 @@ export const PGRST201_READ_PATHS = Object.freeze([
 /**
  * @param {{ participantId: string, sessionId: string, unlimitedParticipantId?: string }} ids
  */
-export function buildAdminReadChecks({ participantId, sessionId, unlimitedParticipantId }) {
+export function buildAdminReadChecks({
+  participantId,
+  sessionId,
+  unlimitedParticipantId,
+  bookingId,
+}) {
   const checks = [
     { name: 'enrollment-board', path: '/api/admin/billing/enrollment-board' },
     {
@@ -53,6 +58,13 @@ export function buildAdminReadChecks({ participantId, sessionId, unlimitedPartic
       name: 'class-credits',
       path: `/api/admin/scheduling-v2/participants/${encodeURIComponent(participantId)}/credits`,
     },
+    bookingId
+      ? {
+          name: 'check-in-waiver-warning',
+          method: 'POST',
+          path: `/api/admin/scheduling-v2/bookings/${encodeURIComponent(bookingId)}/check-in`,
+        }
+      : null,
     {
       name: 'public-occurrences',
       path: '/api/calendar/occurrences',
@@ -60,12 +72,16 @@ export function buildAdminReadChecks({ participantId, sessionId, unlimitedPartic
     },
   ];
   if (unlimitedParticipantId) {
-    checks.splice(-1, 0, {
-      name: 'class-credits-unlimited',
-      path: `/api/admin/scheduling-v2/participants/${encodeURIComponent(unlimitedParticipantId)}/credits`,
-    });
+    checks.splice(
+      checks.findIndex((c) => c.name === 'public-occurrences'),
+      0,
+      {
+        name: 'class-credits-unlimited',
+        path: `/api/admin/scheduling-v2/participants/${encodeURIComponent(unlimitedParticipantId)}/credits`,
+      },
+    );
   }
-  return checks;
+  return checks.filter(Boolean);
 }
 
 async function enrollNamedPlan(supabase, { accountId, participantId, planName, runId }) {
@@ -178,9 +194,15 @@ export async function runAdminReadChecks({
   participantId,
   sessionId,
   unlimitedParticipantId,
+  bookingId,
   supabase,
 }) {
-  const checks = buildAdminReadChecks({ participantId, sessionId, unlimitedParticipantId });
+  const checks = buildAdminReadChecks({
+    participantId,
+    sessionId,
+    unlimitedParticipantId,
+    bookingId,
+  });
   const failures = [];
   const results = [];
 
@@ -213,6 +235,12 @@ export async function runAdminReadChecks({
       ) {
         failures.push(
           `class-credits expected limited weekly_limit=1 remaining=0 consumed=1, got mode=${credits?.mode} weekly_limit=${credits?.weekly_limit} remaining=${credits?.remaining} consumed=${credits?.consumed}`,
+        );
+      }
+    } else if (check.name === 'check-in-waiver-warning') {
+      if (got.body?.booking?.status !== 'attended' || got.body?.waiver_warning !== true) {
+        failures.push(
+          `check-in-waiver-warning expected attended + waiver_warning=true, got status=${got.body?.booking?.status} waiver_warning=${got.body?.waiver_warning}`,
         );
       }
     } else if (check.name === 'class-credits-unlimited') {

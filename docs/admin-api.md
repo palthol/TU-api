@@ -1769,9 +1769,9 @@ Cancel a booked or waitlisted row via `cancel_booking`. More than 3 elapsed hour
 
 #### `POST /api/admin/scheduling-v2/bookings/:bookingId/check-in`
 
-Marks a booked row `attended` and **consumes** a held class credit (`credit_state: "consumed"`). Repeat check-in is a no-op. Waitlisted, cancelled, and no-show rows return `not_booked`.
+Marks a booked row `attended` and **consumes** a held class credit (`credit_state: "consumed"`). Repeat check-in is a no-op. Waitlisted, cancelled, and no-show rows return `not_booked`. When the participant has no `waivers` row, the response includes `waiver_warning: true` but check-in still succeeds. A valid waiver is any `waivers` row for that participant.
 
-**Response:** `{ "ok": true, "booking": { ... } }`
+**Response:** `{ "ok": true, "booking": { ... }, "waiver_warning": false }`
 
 **Errors:** `400` — `invalid_booking_id`; `404` — `booking_not_found`; `409` — `not_booked`
 

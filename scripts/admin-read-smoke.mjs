@@ -217,6 +217,7 @@ CI job: "admin-read smoke (local Supabase)".`);
   const participantId = fixtures.people[0].participantId;
   const unlimitedParticipantId = fixtures.people[1].participantId;
   const sessionId = fixtures.scheduling.sessionId;
+  const bookingId = fixtures.scheduling.bookings.checkedIn.id;
   console.log(`seeded runId=${runId} participant=${participantId} session=${sessionId}`);
 
   let started = null;
@@ -243,6 +244,7 @@ CI job: "admin-read smoke (local Supabase)".`);
       participantId,
       sessionId,
       unlimitedParticipantId,
+      bookingId,
       supabase,
     });
 

@@ -119,7 +119,14 @@ Rollback (do not run against production unless an owner explicitly authorizes it
 
 Rollback (do not run against production unless an owner explicitly authorizes it): drop the trigger and function.
 
-**Release 3 remaining after this slice:** SCH-11 waiver warning, SCH-9 attendance reports. The remaining `501 not_implemented` stubs (`class-types`, `instructors`, v2 session create/patch, calendar class-types/sessions, member bookings, member `/me`) stay stubbed unless they naturally belong to a later slice.
+## SCH-11 contract (this slice)
+
+- No migration. API-only.
+- `POST /api/admin/scheduling-v2/bookings/:bookingId/check-in` adds `waiver_warning` (boolean). `true` when the participant has no `waivers` row.
+- Check-in never blocks on a missing waiver. Waiver lookup errors fail-soft to `waiver_warning: true`.
+- Placeholders typically have no waiver and therefore warn.
+
+**Release 3 remaining after this slice:** SCH-9 attendance reports. The remaining `501 not_implemented` stubs (`class-types`, `instructors`, v2 session create/patch, calendar class-types/sessions, member bookings, member `/me`) stay stubbed unless they naturally belong to a later slice.
 
 ## Stable error keys (reserved)
 

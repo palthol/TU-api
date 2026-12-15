@@ -18,7 +18,13 @@ import {
 const participantId = '11111111-1111-4111-8111-111111111111';
 const sessionId = '22222222-2222-4222-8222-222222222222';
 const unlimitedParticipantId = '33333333-3333-4333-8333-333333333333';
-const checks = buildAdminReadChecks({ participantId, sessionId, unlimitedParticipantId });
+const bookingId = '44444444-4444-4444-8444-444444444444';
+const checks = buildAdminReadChecks({
+  participantId,
+  sessionId,
+  unlimitedParticipantId,
+  bookingId,
+});
 const names = checks.map((c) => c.name);
 
 assert.deepEqual(
@@ -36,6 +42,7 @@ assert.deepEqual(
     'generate-sessions-from-classes',
     'bookings',
     'class-credits',
+    'check-in-waiver-warning',
     'class-credits-unlimited',
     'public-occurrences',
   ],
@@ -54,6 +61,8 @@ assert.ok(checks.find((c) => c.name === 'subscriptions-current').path.includes(p
 assert.ok(checks.find((c) => c.name === 'bookings').path.includes(sessionId));
 assert.ok(checks.find((c) => c.name === 'class-credits').path.includes(participantId));
 assert.ok(checks.find((c) => c.name === 'class-credits-unlimited').path.includes(unlimitedParticipantId));
+assert.equal(checks.find((c) => c.name === 'check-in-waiver-warning').method, 'POST');
+assert.ok(checks.find((c) => c.name === 'check-in-waiver-warning').path.includes(bookingId));
 assert.equal(checks.find((c) => c.name === 'public-occurrences').auth, false);
 assert.equal(checks.find((c) => c.name === 'public-occurrences').path, '/api/calendar/occurrences');
 assert.equal(checks.find((c) => c.name === 'generate-sessions-from-classes').method, 'POST');
