@@ -99,17 +99,18 @@ export async function ensureFakePeople(supabase, { runId, existing, needed = MIN
 }
 
 /**
- * Weekly classes, generate_sessions from matching templates, then bookings:
- * booked, waitlisted, and checked-in (attended).
+ * Weekly classes, generate_sessions_from_classes for the next 4 Eastern weeks,
+ * then bookings: booked, waitlisted, and checked-in (attended).
  */
 export async function seedSchedulingV2(supabase, { runId, participantIds, actor = 'tu-test-seed' }) {
   if (!Array.isArray(participantIds) || participantIds.length < MIN_BOOKING_PEOPLE) {
     throw new Error(`seedSchedulingV2 needs at least ${MIN_BOOKING_PEOPLE} participant ids`);
   }
 
-  const note = tuTestRunNote(runId);
   const catalog = schedulingClassCatalog(runId);
   const classesByKey = {};
+  const startDate = nyCalendarDate();
+  const endDate = addDaysToIsoDate(startDate, 27);
 
   for (const cls of catalog) {
     const { data: classRow, error: classErr } = await supabase
@@ -129,45 +130,23 @@ export async function seedSchedulingV2(supabase, { runId, participantIds, actor 
       .single();
     throwIf(classErr, `classes insert (${cls.key})`);
 
-    const { data: template, error: tErr } = await supabase
-      .from('schedule_templates')
-      .insert({
-        name: cls.name,
-        day_of_week: cls.day_of_week,
-        start_time: cls.start_time,
-        duration_minutes: cls.duration_minutes,
-        is_active: true,
-        notes: note,
-      })
-      .select('id')
-      .single();
-    throwIf(tErr, `schedule_templates insert (${cls.key})`);
-
-    const startDate = nyCalendarDate();
-    const endDate = addDaysToIsoDate(startDate, 13);
-    const { data: generated, error: gErr } = await supabase.rpc('generate_sessions', {
+    const { data: generated, error: gErr } = await supabase.rpc('generate_sessions_from_classes', {
       p_start_date: startDate,
       p_end_date: endDate,
-      p_template_id: template.id,
+      p_class_id: classRow.id,
     });
-    throwIf(gErr, `generate_sessions (${cls.key})`);
-
-    const { error: linkErr } = await supabase
-      .from('sessions')
-      .update({ class_id: classRow.id, capacity: cls.capacity })
-      .eq('schedule_template_id', template.id);
-    throwIf(linkErr, `sessions class_id link (${cls.key})`);
+    throwIf(gErr, `generate_sessions_from_classes (${cls.key})`);
 
     const { data: sessionRows, error: sErr } = await supabase
       .from('sessions')
       .select('id, starts_at')
-      .eq('schedule_template_id', template.id)
+      .eq('class_id', classRow.id)
       .order('starts_at', { ascending: true });
     throwIf(sErr, `sessions list (${cls.key})`);
 
     classesByKey[cls.key] = {
       classId: classRow.id,
-      templateId: template.id,
+      templateId: null,
       createdCount: generated?.created_count ?? (sessionRows ?? []).length,
       sessions: sessionRows ?? [],
     };
@@ -175,7 +154,7 @@ export async function seedSchedulingV2(supabase, { runId, participantIds, actor 
 
   const giSessions = classesByKey.gi.sessions;
   if (!giSessions.length) {
-    throw new Error('generate_sessions created no Gi Fundamentals sessions in the next 14 days');
+    throw new Error('generate_sessions_from_classes created no Gi Fundamentals sessions in the next 4 weeks');
   }
 
   const sessionId = giSessions[0].id;

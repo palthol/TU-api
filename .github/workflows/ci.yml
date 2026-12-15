@@ -82,6 +82,7 @@ jobs:
             admin_smoke:
               - 'services/api/**'
               - 'scripts/admin-read-smoke.mjs'
+              - 'scripts/lib/local-supabase-status.mjs'
               - 'scripts/lib/tu-admin-read-smoke.mjs'
               - 'scripts/lib/tu-admin-read-smoke.selftest.mjs'
               - 'scripts/lib/tu-test-schedule-seed.mjs'
@@ -154,10 +155,12 @@ jobs:
         with:
           version: 2.105.0
 
+      # Keep gotrue. `supabase status -o json` omits SERVICE_ROLE_KEY when
+      # Auth is excluded, and the smoke uses that JWT against PostgREST.
       - name: Start local Supabase
         run: >
           supabase start
-          -x studio,imgproxy,mailpit,realtime,storage-api,logflare,vector,supavisor,edge-runtime,postgres-meta,gotrue
+          -x studio,imgproxy,mailpit,realtime,storage-api,logflare,vector,supavisor,edge-runtime,postgres-meta
 
       - name: Reset local database
         run: supabase db reset --local

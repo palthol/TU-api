@@ -3,6 +3,11 @@
  */
 import assert from 'node:assert/strict';
 import {
+  credentialsFromStatus,
+  parseStatusEnv,
+  parseStatusJson,
+} from './local-supabase-status.mjs';
+import {
   PGRST201_READ_PATHS,
   STATIC_ADMIN_READ_PATHS,
   buildAdminReadChecks,
@@ -26,7 +31,10 @@ assert.deepEqual(
     'people-search',
     'classes',
     'sessions',
+    'v2-sessions',
+    'generate-sessions-from-classes',
     'bookings',
+    'public-occurrences',
   ],
 );
 
@@ -41,6 +49,13 @@ assert.ok(PGRST201_READ_PATHS.includes('/api/admin/billing/enrollment-board'));
 assert.ok(PGRST201_READ_PATHS.includes('/api/admin/billing/subscriptions/current'));
 assert.ok(checks.find((c) => c.name === 'subscriptions-current').path.includes(participantId));
 assert.ok(checks.find((c) => c.name === 'bookings').path.includes(sessionId));
+assert.equal(checks.find((c) => c.name === 'public-occurrences').auth, false);
+assert.equal(checks.find((c) => c.name === 'public-occurrences').path, '/api/calendar/occurrences');
+assert.equal(checks.find((c) => c.name === 'generate-sessions-from-classes').method, 'POST');
+assert.equal(
+  checks.find((c) => c.name === 'generate-sessions-from-classes').path,
+  '/api/admin/scheduling-v2/generate-sessions',
+);
 
 assert.equal(isSuccessfulAdminRead({ status: 200, body: { ok: true, rows: [] } }), true);
 assert.equal(isSuccessfulAdminRead({ status: 500, body: { ok: false, error: 'internal_error' } }), false);
@@ -59,5 +74,14 @@ const described = describeReadFailure({
   body: { ok: false, error: 'internal_error', dbError: { code: 'PGRST201' } },
 });
 assert.match(described, /PGRST201/);
+
+const parsed = parseStatusJson('Stopped services: [x]\n{"API_URL":"http://127.0.0.1:54321","SERVICE_ROLE_KEY":"demo-jwt"}\n');
+assert.equal(parsed.API_URL, 'http://127.0.0.1:54321');
+assert.deepEqual(credentialsFromStatus(parsed).apiUrl, 'http://127.0.0.1:54321');
+assert.equal(credentialsFromStatus({ API_URL: 'http://127.0.0.1:54321' }).serviceRoleKey, '');
+assert.equal(
+  credentialsFromStatus(parseStatusEnv('API_URL="http://127.0.0.1:54321"\nSERVICE_ROLE_KEY="demo-jwt"\n')).serviceRoleKey,
+  'demo-jwt',
+);
 
 console.log('tu-admin-read-smoke.selftest: ok');

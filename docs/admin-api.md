@@ -1496,13 +1496,13 @@ When `enforce_entitlement` is true (default), `present` rows call `can_attend_gr
 
 ### Scheduling v2 (`/api/admin/scheduling-v2/*` and public calendar)
 
-Class catalog, session content, and staff-operated booking. Migrations **`20261101100000`**, **`20261101101000`**, **`20261113175150`**, and **`20261113190000`** are applied in production (read-only check 2026-12-14). Class occurrences are still expanded in the API from weekly `classes` using America/New_York wall-clock (`gymTime`) and are **not** auto-materialized into `sessions` (Release 2). `session_content` and `bookings` attach to existing `sessions` rows. `sessions.class_id` optionally points at a class. `sessions.capacity` is an optional per-session seat cap; booking uses it when set, otherwise `classes.capacity`.
+Class catalog, session content, and staff-operated booking. Migrations **`20261101100000`**, **`20261101101000`**, **`20261113175150`**, and **`20261113190000`** are applied in production (read-only check 2026-12-14). Staff can materialize weekly `classes` into `sessions` for the next 4 Eastern weeks via `POST /api/admin/scheduling-v2/generate-sessions` (RPC `generate_sessions_from_classes`; needs owner OK before production apply of `20261215120000`). `session_content` and `bookings` attach to existing `sessions` rows. `sessions.class_id` optionally points at a class. `sessions.capacity` is an optional per-session seat cap; booking uses it when set, otherwise `classes.capacity`.
 
 Staff mutations follow the existing scheduling RBAC matrix (`owner`, `front_desk`). Finance may **read** classes, session content, and booking rosters and is **forbidden** on writes. Auth is the shared `requireAdmin` middleware: `x-admin-key` **or** cookie session; cookie mutations need `Origin` in `ADMIN_ALLOWED_ORIGINS`.
 
-`day_of_week` is ISO-8601 (`1` = Monday … `7` = Sunday). `start_time` is gym-local `HH:MM` or `HH:MM:SS` in **America/New_York**, the same clock as v1 `schedule_templates.start_time`. `recurrence` is `weekly` only. v2 occurrences are still expanded in the API and are not rows in `sessions`.
+`day_of_week` is ISO-8601 (`1` = Monday … `7` = Sunday). `start_time` is gym-local `HH:MM` or `HH:MM:SS` in **America/New_York**, the same clock as v1 `schedule_templates.start_time`. `recurrence` is `weekly` only. Public occurrences are still expanded from `classes`; staff generation writes matching `sessions` rows.
 
-Seven stub groups still return `501 not_implemented`: admin `scheduling-v2/class-types`, `scheduling-v2/instructors`, and `scheduling-v2/sessions` (including cancel); public `GET /api/calendar/class-types` and `GET /api/calendar/sessions`; member `GET/POST /api/member/bookings` and `GET /api/member/me`. Session **content** and **bookings** under an existing session id are implemented. Weekly auto-materialize and a staff session list with seat counts are Release 2.
+Seven stub groups still return `501 not_implemented`: admin `scheduling-v2/class-types`, `scheduling-v2/instructors`, and v2 session **create/patch**; public `GET /api/calendar/class-types` and `GET /api/calendar/sessions`; member `GET/POST /api/member/bookings` and `GET /api/member/me`. Session **list**, **cancel**, **content**, and **bookings** under a session id are implemented.
 
 #### `GET /api/admin/scheduling-v2/classes`
 
@@ -1564,6 +1564,90 @@ Hard-deletes the catalog row. Bookings hang off `sessions`, not `classes`; delet
 
 **Errors:** `400` — `invalid_class_id`; `404` — `class_not_found`
 
+#### `POST /api/admin/scheduling-v2/generate-sessions`
+
+Staff-only (owner / `front_desk`). Expands **active** weekly `classes` into `sessions` for the next **4** gym-local calendar days × 7 (`America/New_York`) via RPC `generate_sessions_from_classes` (`service_role` execute only). No scheduler. Optional `class_id` limits generation to one class. Optional `start` / `end` (`YYYY-MM-DD`) override the default window; both must be sent together. Inclusive range, max 28 calendar days.
+
+`session_label` is the class `name`. `class_id` and `capacity` are copied from the class. `starts_at` is class `start_time` interpreted as **America/New_York** wall-clock and stored in UTC (same `ny_wall_clock_to_utc` / `gymTime` rules as `generate_sessions`). Spring-forward nonexistent times are omitted and are not counted as skipped.
+
+Generating the same range twice does not create duplicates: unique `(class_id, starts_at)` (including cancelled sessions). Retry response: `created_count: 0` and `skipped_count` for already-present occurrences.
+
+**Body (JSON, all optional):**
+
+```json
+{
+  "start": "2026-06-01",
+  "end": "2026-06-28",
+  "class_id": "uuid optional"
+}
+```
+
+Omit `start` and `end` to use gym-today through gym-today + 27 days.
+
+**Response:** `{ "ok": true, "start", "end", "created_count", "skipped_count", "created": [ session rows ] }`
+
+**Errors:** `400` — `invalid_start`, `invalid_end`, `end_must_be_on_or_after_start`, `range_too_long`, `invalid_class_id`, `class_inactive`; `404` — `class_not_found`; `403` — `forbidden` (finance)
+
+Needs owner OK before production apply of migration `20261215120000_generate_sessions_from_classes.sql`.
+
+#### `GET /api/admin/scheduling-v2/sessions`
+
+Staff session list with seat counts. Default window is the next **14** gym-local calendar days when `start` / `end` are omitted. Both `start` and `end` must be sent together (`YYYY-MM-DD`). Bounds are UTC day start/end on `starts_at`, matching v1 `GET /api/admin/scheduling/sessions`. Cancelled sessions are omitted unless `include_cancelled=true`.
+
+**Query:** `start`, `end`, `include_cancelled=true`, `limit` (default 50, max 200, clamped), `offset` (default 0)
+
+**Response:**
+
+```json
+{
+  "ok": true,
+  "start": "2026-06-01",
+  "end": "2026-06-14",
+  "limit": 50,
+  "offset": 0,
+  "rowCount": 1,
+  "rows": [
+    {
+      "id": "uuid",
+      "starts_at": "2026-06-01T23:00:00.000Z",
+      "ends_at": "2026-06-02T00:00:00.000Z",
+      "session_label": "Class 1",
+      "schedule_template_id": null,
+      "class_id": "uuid",
+      "notes": null,
+      "cancelled_at": null,
+      "created_at": "2026-05-01T00:00:00.000Z",
+      "updated_at": "2026-05-01T00:00:00.000Z",
+      "capacity": 16,
+      "booked_count": 10,
+      "occupied_count": 12,
+      "open_count": 4,
+      "waitlist_count": 3
+    }
+  ]
+}
+```
+
+`capacity` is `sessions.capacity` or, if that is null, `classes.capacity`. `occupied_count` is `booked` + `attended` + `no_show`. `booked_count` is status `booked` only. `open_count` is `max(0, capacity - occupied_count)` or `null` when capacity is unset.
+
+**Errors:** `400` — `invalid_pagination`, `invalid_start`, `invalid_end`, `end_must_be_on_or_after_start`
+
+#### `GET /api/admin/scheduling-v2/sessions/:sessionId`
+
+**Response:** `{ "ok": true, "session": { ... } }` (same session object as the list row)
+
+**Errors:** `400` — `invalid_session_id`; `404` — `session_not_found`
+
+#### `POST /api/admin/scheduling-v2/sessions/:sessionId/cancel`
+
+Soft-cancel via RPC `cancel_session`. Repeat cancel is a no-op (`already_cancelled: true`, original `cancelled_at`). Finance is forbidden.
+
+**Response:** `{ "ok": true, "already_cancelled": false, "session": { ... } }`
+
+**Errors:** `400` — `invalid_session_id`; `404` — `session_not_found`; `403` — `forbidden`
+
+`POST /api/admin/scheduling-v2/sessions` and `PATCH /api/admin/scheduling-v2/sessions/:sessionId` stay `501 not_implemented`. Create/patch remain on v1 `/api/admin/scheduling/sessions`.
+
 #### `GET /api/admin/scheduling-v2/session-content`
 
 List session content. Staff see every visibility, including `members`.
@@ -1616,7 +1700,7 @@ Hard-deletes the content row. The session remains.
 
 `members` is stored and visible on these staff routes. No member API serves it until lane A4.
 
-Booking RPCs (`book_session`, `cancel_booking`, `check_in_booking`, `mark_booking_no_show`) are `service_role` execute-only. They lock the session row. Credits and charges are **not** written; statuses are the later hook.
+Booking RPCs (`book_session`, `cancel_booking`, `check_in_booking`, `mark_booking_no_show`) are `service_role` execute-only. They lock the session row. Credits and charges are **not** written; statuses are the later hook. Staff-key callers also pass `p_staff_user_id` (`staff_users.id`) so `booked_by` / `cancelled_by` / `checked_in_by` / `no_show_by` store the UUID. Shared `ADMIN_API_KEY` and cookie sessions leave those UUID columns null. JSON `created_by` / `cancelled_by` / `checked_in_by` / `no_show_by` stay text actor labels; JSON `booked_by` is the staff UUID or `null`. Migration `20261215130000_booking_staff_actors.sql` needs owner OK before production apply.
 
 #### `GET /api/admin/scheduling-v2/sessions/:sessionId/bookings`
 
@@ -1650,6 +1734,7 @@ Roster for one session. Requires a `sessions` row. Rows are ordered booked, wait
       "no_show_at": null,
       "promoted_at": null,
       "created_by": "staff:uuid",
+      "booked_by": "uuid-or-null",
       "cancelled_by": null,
       "checked_in_by": null,
       "no_show_by": null,
@@ -1675,7 +1760,7 @@ Create a booking for a participant. Full sessions waitlist in FIFO order (HTTP 2
 
 #### `POST /api/admin/scheduling-v2/bookings/:bookingId/cancel`
 
-Cancel a booked or waitlisted row via `cancel_booking`. More than 3 elapsed hours before `starts_at` → `cancelled`. At or inside 3 hours (including exactly 3h) → `late_cancelled`. Both free the spot. A booked cancel auto-promotes the oldest waitlisted row. A waitlist cancel does not. Repeat cancel is a no-op (`200` with the existing row, `promoted: null`). Attended and no-show rows return `not_booked`.
+Cancel a booked or waitlisted row via `cancel_booking`. More than 3 elapsed hours before `starts_at` → `cancelled`. At or inside 3 hours (including exactly 3h) → `late_cancelled`. Both free the spot. A booked cancel auto-promotes the oldest waitlisted row. A waitlist cancel does not. Repeat cancel is a no-op (`200` with the existing row, `promoted: null`). Attended and no-show rows return `not_booked`. Auto-promotion posts a first-name-only notice to `DISCORD_WEBHOOK_URL` (same helper as the daily digest). Missing webhook or Discord errors are fail-soft and do not change the HTTP result.
 
 **Response:** `{ "ok": true, "booking": { ... }, "promoted": { ... } | null }`
 
@@ -1706,6 +1791,8 @@ Per-IP rate limit (default **60 / 15 minutes**, env `CALENDAR_OCCURRENCES_RATE_L
 `429 { "ok": false, "error": "rate_limited" }`.
 
 Optional `Authorization: Bearer …` is accepted and ignored. It does not reveal `members` or `staff` session content.
+
+Each occurrence includes `session_id` and `open_spots` when a unique non-cancelled `sessions` row matches `class_id` + `starts_at`. Unmaterialized (or ambiguous) occurrences have `session_id: null` and `open_spots` equal to class `capacity`. `open_spots` is `max(0, capacity - occupied)` for a matched session; waitlisted rows do not occupy a seat. Occupying statuses are `booked`, `attended`, and `no_show`.
 
 When exactly one non-cancelled `sessions` row shares an occurrence's `starts_at` and its `session_label` equals the class `name`, and that session's `session_content.visibility` is `public`, the occurrence includes:
 
@@ -1738,13 +1825,15 @@ Otherwise the occurrence has no `content` key. `staff` and `members` rows are no
       "capacity": 16,
       "gym_date": "2026-11-09",
       "starts_at": "2026-11-10T00:00:00.000Z",
-      "ends_at": "2026-11-10T01:30:00.000Z"
+      "ends_at": "2026-11-10T01:30:00.000Z",
+      "session_id": "uuid or null",
+      "open_spots": 16
     }
   ]
 }
 ```
 
-There is no booking field, no roster, and no reserved seat count. `starts_at` / `ends_at` are UTC instants.
+There is no roster and no waitlist names. `starts_at` / `ends_at` are UTC instants.
 
 **Errors:** `500` — `supabase_not_configured` / `server_error`; `429` — `rate_limited`
 

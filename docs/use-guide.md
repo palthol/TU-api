@@ -103,6 +103,8 @@ What the numbered files do:
 - **20260914150818** — `waivers.idempotency_key` (formerly `0022`; applied)
 - **20260914185843** — `staff_users` / staff audit (formerly `0023`; applied)
 - **20260914202053** — `generate_sessions` RPC (formerly `0024`; applied)
+- **20261215120000** — `generate_sessions_from_classes` + unique `(class_id, starts_at)` (in-repo; needs owner OK before production apply)
+- **20261215130000** — booking staff UUID actors (`booked_by` / `cancelled_by` / `checked_in_by` / `no_show_by`) (in-repo; needs owner OK before production apply)
 - **20260916174649** — atomic/idempotent `record_payment` RPC (applied)
 - **20260916225225** — payment processor reference fields (applied)
 - **20260921185003** — V1 subscription charge-generation safety and `automatic_billing_starts_at` (applied)

@@ -5,7 +5,7 @@
  * Usage:
  *   node scripts/tu-test-seed.mjs [--count=2] [--billing] [--schedule]
  *
- * --schedule also seeds weekly classes, generate_sessions, extra fake people
+ * --schedule also seeds weekly classes, generate_sessions_from_classes, extra fake people
  * if needed, and bookings (booked / waitlisted / checked-in). Local/test only.
  *
  * Env:

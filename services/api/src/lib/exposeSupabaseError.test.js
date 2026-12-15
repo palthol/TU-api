@@ -121,6 +121,7 @@ describe('mapDatabaseError', () => {
   it.each([
     ['class_type_not_found', 404],
     ['class_not_found', 404],
+    ['class_inactive', 400],
     ['instructor_not_found', 404],
     ['session_not_found', 404],
     ['content_not_found', 404],

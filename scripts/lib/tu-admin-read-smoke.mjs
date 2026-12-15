@@ -14,6 +14,7 @@ export const STATIC_ADMIN_READ_PATHS = Object.freeze([
   '/api/admin/billing/people',
   '/api/admin/scheduling-v2/classes',
   '/api/admin/scheduling/sessions',
+  '/api/admin/scheduling-v2/sessions',
 ]);
 
 export const PGRST201_READ_PATHS = Object.freeze([
@@ -37,9 +38,21 @@ export function buildAdminReadChecks({ participantId, sessionId }) {
     { name: 'people-search', path: '/api/admin/participants/search?q=TU-TEST' },
     { name: 'classes', path: '/api/admin/scheduling-v2/classes' },
     { name: 'sessions', path: '/api/admin/scheduling/sessions' },
+    { name: 'v2-sessions', path: '/api/admin/scheduling-v2/sessions' },
+    {
+      name: 'generate-sessions-from-classes',
+      method: 'POST',
+      path: '/api/admin/scheduling-v2/generate-sessions',
+      body: {},
+    },
     {
       name: 'bookings',
       path: `/api/admin/scheduling-v2/sessions/${encodeURIComponent(sessionId)}/bookings`,
+    },
+    {
+      name: 'public-occurrences',
+      path: '/api/calendar/occurrences',
+      auth: false,
     },
   ];
 }
@@ -79,20 +92,24 @@ export async function seedAdminReadFixtures(supabase, { runId }) {
 /**
  * @param {{ apiBase: string, adminKey: string, path: string }} opts
  */
-export async function getAdminJson({ apiBase, adminKey, path }) {
+export async function getAdminJson({ apiBase, adminKey, path, method = 'GET', body, auth = true }) {
   const url = `${apiBase}${path}`;
-  const res = await fetch(url, {
-    method: 'GET',
-    headers: { 'x-admin-key': adminKey },
-  });
-  const text = await res.text();
-  let body = null;
-  try {
-    body = text ? JSON.parse(text) : null;
-  } catch {
-    body = { parse_error: true, raw: text.slice(0, 300) };
+  const headers = {};
+  if (auth !== false) headers['x-admin-key'] = adminKey;
+  const init = { method, headers };
+  if (body !== undefined) {
+    headers['content-type'] = 'application/json';
+    init.body = JSON.stringify(body);
   }
-  return { status: res.status, body, url };
+  const res = await fetch(url, init);
+  const text = await res.text();
+  let parsed = null;
+  try {
+    parsed = text ? JSON.parse(text) : null;
+  } catch {
+    parsed = { parse_error: true, raw: text.slice(0, 300) };
+  }
+  return { status: res.status, body: parsed, url };
 }
 
 export function describeReadFailure({ name, status, body, url }) {
@@ -125,10 +142,24 @@ export async function runAdminReadChecks({ apiBase, adminKey, participantId, ses
   const results = [];
 
   for (const check of checks) {
-    const got = await getAdminJson({ apiBase, adminKey, path: check.path });
+    const got = await getAdminJson({
+      apiBase,
+      adminKey,
+      path: check.path,
+      method: check.method,
+      body: check.body,
+      auth: check.auth,
+    });
     results.push({ name: check.name, ...got });
     if (!isSuccessfulAdminRead(got)) {
       failures.push(describeReadFailure({ name: check.name, ...got }));
+    } else if (check.name === 'public-occurrences') {
+      const first = Array.isArray(got.body?.occurrences) ? got.body.occurrences[0] : null;
+      if (!first || !Object.hasOwn(first, 'session_id') || !Object.hasOwn(first, 'open_spots')) {
+        failures.push(
+          `public-occurrences missing session_id or open_spots on first occurrence`,
+        );
+      }
     }
   }
 

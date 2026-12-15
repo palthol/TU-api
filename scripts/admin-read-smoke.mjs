@@ -25,6 +25,11 @@ import { readSupabaseSecretKey } from '../services/api/src/lib/readSupabaseSecre
 import { loadTuTestEnv, REPO_ROOT, resolveApiBase, resolveSupabaseUrl } from './lib/tu-test-env.mjs';
 import { assertNonProductionTargets, isLocalUrl } from './lib/tu-test-guard.mjs';
 import {
+  credentialsFromStatus,
+  parseStatusEnv,
+  parseStatusJson,
+} from './lib/local-supabase-status.mjs';
+import {
   runAdminReadChecks,
   seedAdminReadFixtures,
 } from './lib/tu-admin-read-smoke.mjs';
@@ -37,14 +42,35 @@ function supabaseBin() {
   return existsSync(local) ? local : 'supabase';
 }
 
-function readLocalSupabaseStatus() {
-  const raw = execFileSync(supabaseBin(), ['status', '-o', 'json'], {
+function supabaseStatus(format) {
+  return execFileSync(supabaseBin(), ['status', '-o', format], {
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'pipe'],
     env: { ...process.env, SUPABASE_TELEMETRY_DISABLED: '1' },
     cwd: REPO_ROOT,
   });
-  return JSON.parse(raw);
+}
+
+function readLocalSupabaseCredentials() {
+  let fromJson = { apiUrl: '', serviceRoleKey: '' };
+  try {
+    fromJson = credentialsFromStatus(parseStatusJson(supabaseStatus('json')));
+  } catch {
+    fromJson = { apiUrl: '', serviceRoleKey: '' };
+  }
+  if (fromJson.apiUrl && fromJson.serviceRoleKey) return fromJson;
+
+  let fromEnv = { apiUrl: '', serviceRoleKey: '' };
+  try {
+    const parsed = parseStatusEnv(supabaseStatus('env'));
+    fromEnv = credentialsFromStatus(parsed);
+  } catch {
+    fromEnv = { apiUrl: '', serviceRoleKey: '' };
+  }
+  return {
+    apiUrl: fromJson.apiUrl || fromEnv.apiUrl,
+    serviceRoleKey: fromJson.serviceRoleKey || fromEnv.serviceRoleKey,
+  };
 }
 
 function printNotRunningHelp(err) {
@@ -148,24 +174,24 @@ CI job: "admin-read smoke (local Supabase)".`);
 
   let supabaseUrl = envSupabase || '';
   let serviceRole = readSupabaseSecretKey();
-  let status = null;
   try {
-    status = readLocalSupabaseStatus();
+    const local = readLocalSupabaseCredentials();
+    supabaseUrl = supabaseUrl || local.apiUrl;
+    serviceRole = serviceRole || local.serviceRoleKey;
   } catch (err) {
-    if (!supabaseUrl) {
+    if (!supabaseUrl || !serviceRole) {
       printNotRunningHelp(err);
       process.exitCode = 1;
       return;
     }
   }
 
-  if (status?.API_URL) {
-    supabaseUrl = supabaseUrl || status.API_URL;
-    serviceRole = serviceRole || status.SERVICE_ROLE_KEY;
-  }
-
   if (!supabaseUrl || !serviceRole) {
-    printNotRunningHelp(new Error('missing SUPABASE_URL or service role key'));
+    printNotRunningHelp(
+      new Error(
+        'missing SUPABASE_URL or service role key (supabase status omits SERVICE_ROLE_KEY when gotrue is excluded)',
+      ),
+    );
     process.exitCode = 1;
     return;
   }
