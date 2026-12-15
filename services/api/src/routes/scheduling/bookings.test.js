@@ -77,7 +77,7 @@ function createBookingFixture() {
     return null;
   }
 
-  function bookSession({ p_session_id, p_participant_id, p_actor, p_staff_user_id }) {
+  function bookSession({ p_session_id, p_participant_id, p_actor, p_staff_user_id, p_override }) {
     const session = sessions.get(p_session_id);
     if (!session) return rpcError('session_not_found');
     if (session.cancelled_at) return rpcError('booking_closed');
@@ -112,6 +112,7 @@ function createBookingFixture() {
       checked_in_by_label: null,
       no_show_by: null,
       no_show_by_label: null,
+      credit_state: status === 'waitlisted' || p_override === true ? 'none' : 'none',
     };
     bookings.set(row.id, row);
     return { data: clone(row), error: null };
@@ -812,5 +813,62 @@ describe('admin scheduling-v2 bookings', () => {
       .set('x-admin-key', ADMIN_KEY);
     expect(res.status).toBe(500);
     expect(res.body).toEqual({ ok: false, error: 'supabase_not_configured' });
+  });
+
+  it('passes override=true to book_session', async () => {
+    const rpcCalls = [];
+    const supabase = {
+      rpc: async (name, args) => {
+        rpcCalls.push({ name, args });
+        return {
+          data: {
+            id: randomUUID(),
+            session_id: args.p_session_id,
+            participant_id: args.p_participant_id,
+            status: 'booked',
+            credit_state: 'none',
+            created_at: nowIso(),
+            updated_at: nowIso(),
+            cancelled_at: null,
+            checked_in_at: null,
+            no_show_at: null,
+            promoted_at: null,
+            created_by: args.p_actor ?? null,
+            booked_by: args.p_staff_user_id ?? null,
+            cancelled_by: null,
+            cancelled_by_label: null,
+            checked_in_by: null,
+            checked_in_by_label: null,
+            no_show_by: null,
+            no_show_by_label: null,
+          },
+          error: null,
+        };
+      },
+    };
+    const app = createApp({ requireAdmin: createRequireAdmin(), supabase });
+    const res = await request(app)
+      .post(`/api/admin/scheduling-v2/sessions/${SESSION_ID}/bookings`)
+      .set('x-admin-key', ADMIN_KEY)
+      .send({ participant_id: PAT_1, override: true });
+    expect(res.status).toBe(200);
+    expect(res.body.booking.credit_state).toBe('none');
+    expect(rpcCalls[0]).toMatchObject({
+      name: 'book_session',
+      args: { p_participant_id: PAT_1, p_override: true },
+    });
+  });
+
+  it('maps no_credit to HTTP 409', async () => {
+    const supabase = {
+      rpc: async () => ({ data: null, error: { message: 'no_credit' } }),
+    };
+    const app = createApp({ requireAdmin: createRequireAdmin(), supabase });
+    const res = await request(app)
+      .post(`/api/admin/scheduling-v2/sessions/${SESSION_ID}/bookings`)
+      .set('x-admin-key', ADMIN_KEY)
+      .send({ participant_id: PAT_1 });
+    expect(res.status).toBe(409);
+    expect(res.body).toEqual({ ok: false, error: 'no_credit' });
   });
 });

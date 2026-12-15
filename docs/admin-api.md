@@ -1700,7 +1700,7 @@ Hard-deletes the content row. The session remains.
 
 `members` is stored and visible on these staff routes. No member API serves it until lane A4.
 
-Booking RPCs (`book_session`, `cancel_booking`, `check_in_booking`, `mark_booking_no_show`) are `service_role` execute-only. They lock the session row. SCH-5 does not hold or consume credits on booking yet; later slices (SCH-6/SCH-7) attach holds to these statuses. Staff-key callers also pass `p_staff_user_id` (`staff_users.id`) so `booked_by` / `cancelled_by` / `checked_in_by` / `no_show_by` store the UUID. Shared `ADMIN_API_KEY` and cookie sessions leave those UUID columns null. JSON `created_by` / `cancelled_by` / `checked_in_by` / `no_show_by` stay text actor labels; JSON `booked_by` is the staff UUID or `null`. Migration `20261215130000_booking_staff_actors.sql` is applied in production.
+Booking RPCs (`book_session`, `cancel_booking`, `check_in_booking`, `mark_booking_no_show`) are `service_role` execute-only. They lock the session row. Limited `booked` rows hold a class credit; check-in consumes it; early cancel releases it. Waitlist does not hold until promoted. Staff-key callers also pass `p_staff_user_id` (`staff_users.id`) so `booked_by` / `cancelled_by` / `checked_in_by` / `no_show_by` store the UUID. Optional `p_override` / JSON `override` books without a hold. Shared `ADMIN_API_KEY` and cookie sessions leave UUID actor columns null. JSON `created_by` / `cancelled_by` / `checked_in_by` / `no_show_by` stay text actor labels; JSON `booked_by` is the staff UUID or `null`; JSON `credit_state` is `none` / `held` / `consumed` / `released`. Migration `20261215150000_booking_credit_holds.sql` needs owner OK before production apply.
 
 #### `GET /api/admin/scheduling-v2/sessions/:sessionId/bookings`
 
@@ -1727,6 +1727,7 @@ Roster for one session. Requires a `sessions` row. Rows are ordered booked, wait
       "session_id": "uuid",
       "participant_id": "uuid",
       "status": "booked",
+      "credit_state": "held",
       "created_at": "2026-05-01T12:00:00.000Z",
       "updated_at": "2026-05-01T12:00:00.000Z",
       "cancelled_at": null,
@@ -1750,17 +1751,17 @@ Roster for one session. Requires a `sessions` row. Rows are ordered booked, wait
 
 #### `POST /api/admin/scheduling-v2/sessions/:sessionId/bookings`
 
-Create a booking for a participant. Full sessions waitlist in FIFO order (HTTP 200, `status: "waitlisted"`). Duplicate active bookings return `already_booked`. Cancelled sessions return `booking_closed`. No credit is held.
+Create a booking for a participant. Full sessions waitlist in FIFO order (HTTP 200, `status: "waitlisted"`). Duplicate active bookings return `already_booked`. Cancelled sessions return `booking_closed`. Limited plans **hold** one class credit when the row is `booked`. Waitlisted rows do not hold until promoted. Unlimited plans, access overrides, and staff `override: true` do not hold. A limited participant with no remaining credit is `409 no_credit` unless `override` is true. Auto-promotion skips waitlisted people who cannot hold a credit.
 
-**Body:** `{ "participant_id": "uuid" }`
+**Body:** `{ "participant_id": "uuid", "override": false }`
 
 **Response:** `{ "ok": true, "booking": { ... } }` (same booking fields as the roster row, without `participant`)
 
-**Errors:** `400` — `invalid_session_id`, `invalid_participant_id`, `capacity_not_configured`; `404` — `session_not_found`, `participant_not_found`; `409` — `already_booked`, `booking_closed`
+**Errors:** `400` — `invalid_session_id`, `invalid_participant_id`, `capacity_not_configured`; `404` — `session_not_found`, `participant_not_found`; `409` — `already_booked`, `booking_closed`, `no_credit`
 
 #### `POST /api/admin/scheduling-v2/bookings/:bookingId/cancel`
 
-Cancel a booked or waitlisted row via `cancel_booking`. More than 3 elapsed hours before `starts_at` → `cancelled`. At or inside 3 hours (including exactly 3h) → `late_cancelled`. Both free the spot. A booked cancel auto-promotes the oldest waitlisted row. A waitlist cancel does not. Repeat cancel is a no-op (`200` with the existing row, `promoted: null`). Attended and no-show rows return `not_booked`. Auto-promotion posts a first-name-only notice to `DISCORD_WEBHOOK_URL` (same helper as the daily digest). Missing webhook or Discord errors are fail-soft and do not change the HTTP result.
+Cancel a booked or waitlisted row via `cancel_booking`. More than 3 elapsed hours before `starts_at` → `cancelled` and a held credit is **released**. At or inside 3 hours (including exactly 3h) → `late_cancelled` and the hold stays (SCH-7 consumes it). Both free the spot. A booked cancel auto-promotes the oldest waitlisted row that can hold a credit (people with none left stay waitlisted). A waitlist cancel does not. Repeat cancel is a no-op (`200` with the existing row, `promoted: null`). Attended and no-show rows return `not_booked`. Auto-promotion posts a first-name-only notice to `DISCORD_WEBHOOK_URL` (same helper as the daily digest). Missing webhook or Discord errors are fail-soft and do not change the HTTP result.
 
 **Response:** `{ "ok": true, "booking": { ... }, "promoted": { ... } | null }`
 
@@ -1768,7 +1769,7 @@ Cancel a booked or waitlisted row via `cancel_booking`. More than 3 elapsed hour
 
 #### `POST /api/admin/scheduling-v2/bookings/:bookingId/check-in`
 
-Marks a booked row `attended`. Repeat check-in is a no-op. Waitlisted, cancelled, and no-show rows return `not_booked`. No credit is consumed in this slice.
+Marks a booked row `attended` and **consumes** a held class credit (`credit_state: "consumed"`). Repeat check-in is a no-op. Waitlisted, cancelled, and no-show rows return `not_booked`.
 
 **Response:** `{ "ok": true, "booking": { ... } }`
 
@@ -1810,7 +1811,7 @@ Current class-credit snapshot for one participant. 1 credit = 1 class. Unlimited
 }
 ```
 
-`mode` is `limited`, `unlimited`, or `none`. `held` / `consumed` stay 0 until SCH-6. `access_override` is true when an `access_overrides` row is still in force; this slice does not skip credit rules yet. Affiliate money RPCs (`apply_credits_to_account`, `get_referrer_credit_balance`) are unrelated.
+`mode` is `limited`, `unlimited`, or `none`. `held` / `consumed` count booking credit states for this gym week and kind. `access_override` is true when an `access_overrides` row is still in force; those participants book without holding a credit. Affiliate money RPCs (`apply_credits_to_account`, `get_referrer_credit_balance`) are unrelated.
 
 **Errors:** `400` — `invalid_participant_id`, `invalid_session_id`, `invalid_week_start`; `404` — `participant_not_found`, `session_not_found`
 

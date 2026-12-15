@@ -205,9 +205,14 @@ export async function runAdminReadChecks({
       }
     } else if (check.name === 'class-credits') {
       const credits = got.body?.credits;
-      if (credits?.mode !== 'limited' || credits?.weekly_limit !== 1 || credits?.remaining !== 1) {
+      if (
+        credits?.mode !== 'limited' ||
+        credits?.weekly_limit !== 1 ||
+        credits?.remaining !== 0 ||
+        credits?.consumed !== 1
+      ) {
         failures.push(
-          `class-credits expected limited weekly_limit=1 remaining=1, got mode=${credits?.mode} weekly_limit=${credits?.weekly_limit} remaining=${credits?.remaining}`,
+          `class-credits expected limited weekly_limit=1 remaining=0 consumed=1, got mode=${credits?.mode} weekly_limit=${credits?.weekly_limit} remaining=${credits?.remaining} consumed=${credits?.consumed}`,
         );
       }
     } else if (check.name === 'class-credits-unlimited') {
