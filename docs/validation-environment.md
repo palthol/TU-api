@@ -186,7 +186,7 @@ bookings against a **local** API + PostgREST. It fails on any non-2xx or
 | Check | When | What it proves |
 | --- | --- | --- |
 | `npm test` (every PR / `develop` / `main`) | Always | Vitest route fixtures, including the PGRST201 embed-hint unit tests, plus offline selftests of the seed catalog and the admin-read route list. **Does not** start Docker or PostgREST. |
-| Job `admin-read smoke (local Supabase)` | When `services/api/**`, the smoke scripts, `supabase/**`, or `.github/workflows/ci.yml` change (and on `workflow_dispatch`) | Starts local Supabase (PostgREST kept), `db reset --local`, runs `npm run test:admin-read-smoke`. This is the live catch for PGRST201 and other admin-read 500s. |
+| Job `admin-read smoke (local Supabase)` | When `services/api/**`, the smoke scripts, `supabase/**`, or `.github/workflows/ci.yml` change (and on `workflow_dispatch`) | Starts local Supabase (PostgREST **and gotrue** kept — `supabase status -o json` omits `SERVICE_ROLE_KEY` if Auth is excluded), `db reset --local`, runs `npm run test:admin-read-smoke`. This is the live catch for PGRST201 and other admin-read 500s. |
 | Job `pgTAP (local Supabase)` | When `supabase/**` or the workflow file change | SQL assertions only; does not boot the Express API. |
 
 Local bring-up: `npm run supabase:start`, `npx supabase db reset --local`, then
