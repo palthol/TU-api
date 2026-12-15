@@ -5,6 +5,7 @@
  * Markers (see scripts/lib/tu-test-data.mjs):
  *   - participants.email ends with @tu-test.invalid
  *   - sessions / notes with tu-test-run: (seeded schedule rows)
+ *   - schedule_templates notes tu-test-run: and classes named [TU-TEST]
  *   - personal_finance_entries: [TU-TEST] name prefix, tu-test-run: in notes, or linked test account/charge
  *
  * Default: dry-run. Deletions require --execute.
@@ -234,6 +235,28 @@ async function main() {
   const { data: sess } = await supabase.from('sessions').select('id').or(`notes.ilike.%tu-test-run:%,session_label.ilike.%tu-test-run:%`);
   for (const r of sess ?? []) sessionIds.push(r.id);
 
+  const bookingIds = [];
+  if (sessionIds.length) {
+    for (const part of chunk(sessionIds, 80)) {
+      const { data, error } = await supabase.from('bookings').select('id').in('session_id', part);
+      if (error) throw new Error(error.message);
+      for (const r of data ?? []) bookingIds.push(r.id);
+    }
+  }
+  if (participantIds.length) {
+    for (const part of chunk(participantIds, 80)) {
+      const { data, error } = await supabase.from('bookings').select('id').in('participant_id', part);
+      if (error) throw new Error(error.message);
+      for (const r of data ?? []) bookingIds.push(r.id);
+    }
+  }
+
+  const { data: classRows } = await supabase.from('classes').select('id').ilike('name', `${TU_TEST_DISPLAY_PREFIX}%`);
+  const classIds = (classRows ?? []).map((r) => r.id);
+
+  const { data: templateRows } = await supabase.from('schedule_templates').select('id').ilike('notes', '%tu-test-run:%');
+  const templateIds = (templateRows ?? []).map((r) => r.id);
+
   const attendanceIds = [];
   if (sessionIds.length) {
     for (const part of chunk(sessionIds, 80)) {
@@ -276,7 +299,10 @@ async function main() {
     { table: 'participant_relationships', column: 'id', ids: [...relIds] },
     { table: 'account_members', column: 'id', ids: memberIds },
     { table: 'attendance_records', column: 'id', ids: attendanceIds },
+    { table: 'bookings', column: 'id', ids: [...new Set(bookingIds)] },
     { table: 'sessions', column: 'id', ids: sessionIds },
+    { table: 'schedule_templates', column: 'id', ids: templateIds },
+    { table: 'classes', column: 'id', ids: classIds },
     { table: 'accounts', column: 'id', ids: accountIds },
     { table: 'marketing_leads', column: 'id', ids: leadIds },
     { table: 'private_usage', column: 'id', ids: usageIds },
