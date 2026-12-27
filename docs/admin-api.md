@@ -29,8 +29,8 @@ key.
 | Topic | Rule |
 |--------|------|
 | **Auth** | Header `x-admin-key`: shared `ADMIN_API_KEY` (owner compatibility) or a personal staff key; **or** a valid `__Host-tu_admin_session` cookie for `ADMIN_EMAIL`. Missing/wrong → `401 { ok: false, error: "unauthorized" }`. Role denied → `403 { ok: false, error: "forbidden" }`. Cookie-auth mutations without an allowlisted `Origin` → `403 csrf_failed`. Authenticated actor is `req.staff`; mutating admin requests append `staff_audit_events`. Public `POST /api/webhooks/stripe` is **not** admin-authenticated; it verifies Stripe-Signature against `STRIPE_WEBHOOK_SECRET` (API-ADR-006). |
-| **Supabase** | Server uses **service role**; internal billing/affiliate RPCs (`record_payment`, `record_ledger_payment`, `create_invoice_from_open_charges`, `record_payment_refund`, `merge_participants`, `create_subscription`, `create_subscription_with_initial_payment`, `create_placeholder_participant`, `change_subscription_plan_no_charge`, `upgrade_subscription_prorated`, `upgrade_per_class_to_monthly`, `create_pay_per_class_charge`, `generate_monthly_charges`, `generate_subscription_charges`, `create_affiliation`, `record_payment_affiliate_credits`, `get_referrer_credit_balance`, `apply_credits_to_account`, `can_attend_group_session`) are **service_role execute only** (migrations `0007` through `0009`, `0020`, `20260916174649`, `20261124120000`, `20261201234413`, `20261201234416`, `20261201234420`, `20261201234424`, `20261211184500`). RPCs `change_subscription_plan_no_charge`, `record_ledger_payment`, `create_invoice_from_open_charges`, `generate_subscription_charges`, and `create_subscription_with_initial_payment` are **in-repo only** until explicitly applied. Anniversary `subscriptions.billing_day` is migration `20261211200000` (also in-repo). Scheduling booking RPCs (`book_session`, `cancel_booking`, `check_in_booking`, `mark_booking_no_show`) are the same (`20261113190000`, in-repo until applied). |
-| **Cron / scheduler calls** | Discord notification routes and `POST /api/admin/billing/generate-monthly-charges` also accept header `x-cron-secret` when **`CRON_SECRET`** is set on the API (in addition to `x-admin-key`). Scheduler calls authenticate as actor `cron`. Discord retains its Render Cron runbook; monthly billing uses the Cloudflare Worker source in `workers/billing-cron/`, not yet deployed/configured. |
+| **Supabase** | Server uses **service role**; internal billing/affiliate RPCs (`record_payment`, `record_ledger_payment`, `create_invoice_from_open_charges`, `record_payment_refund`, `merge_participants`, `create_subscription`, `create_subscription_with_initial_payment`, `create_placeholder_participant`, `change_subscription_plan_no_charge`, `upgrade_subscription_prorated`, `upgrade_per_class_to_monthly`, `create_pay_per_class_charge`, `generate_monthly_charges`, `generate_subscription_charges`, `create_affiliation`, `record_payment_affiliate_credits`, `get_referrer_credit_balance`, `apply_credits_to_account`, `can_attend_group_session`) are **service_role execute only** (migrations `0007` through `0009`, `0020`, `20260916174649`, `20261124120000`, `20261201234413`, `20261201234416`, `20261201234420`, `20261201234424`, `20261212114236`). RPCs `change_subscription_plan_no_charge`, `record_ledger_payment`, `create_invoice_from_open_charges`, `generate_subscription_charges`, and `create_subscription_with_initial_payment` are applied in production (read-only check 2026-12-14). Anniversary `subscriptions.billing_day` is migration `20261212114245` (applied). Scheduling booking RPCs (`book_session`, `cancel_booking`, `check_in_booking`, `mark_booking_no_show`) are the same (`20261113190000`, applied). |
+| **Cron / scheduler calls** | Discord notification routes, `POST /api/admin/billing/generate-monthly-charges`, and `POST /api/admin/billing/autocharge-subscriptions` also accept header `x-cron-secret` when **`CRON_SECRET`** is set on the API (in addition to `x-admin-key`). Scheduler calls authenticate as actor `cron`. Discord retains its Render Cron runbook. Plan-based subscription autocharge uses the Cloudflare Worker source in `workers/billing-cron/` (`0 12 * * *` UTC in `wrangler.jsonc`); the Worker is **not deployed**. The API no-ops until `SUBSCRIPTION_AUTOCHARGE_ENABLED` is true. |
 | **Idempotency** | `POST .../record-payment` and `POST .../payment-refunds` accept optional `idempotency_key` (unique when set); replays return the same `payment_id` + `receipt_id` or `refund_id`. Public `POST /api/waivers/submit` accepts optional `idempotency_key` (unique when set) and otherwise derives a stable intent key; replays return the original success envelope. Stripe webhooks use Stripe event ids plus `stripe:pi_<payment_intent_id>` / `stripe:re_<refund_id>` as `record_payment` / `record_payment_refund` keys. |
 | **Backdated charges** | When inserting charges manually (SQL or future endpoint), set `coverage_start`, `coverage_end`, and `due_at` to the real period; add a `notes` reason (e.g. entered after class) |
 | **Partial payments** | Sum of `payment_allocations` for a charge must not exceed **net due** from `view_charge_net` (`gross - affiliate credits - write-offs`). Sum of allocations per `payment_id` must not exceed `payments.amount_cents`. Enforce in app logic when building allocation UIs |
@@ -65,7 +65,7 @@ Existing route-specific keys are unchanged. Common ones include `unauthorized`, 
 
 Personal keys are issued by an `owner` via `POST /api/admin/staff` (plaintext returned once) or by inserting a SHA-256 `key_hash` with the service role. Dashboard/receipts keep sending `x-admin-key`; they do not read `VITE_ADMIN_API_KEY`.
 
-**Role matrix (mutations).** GET is allowed for every active role except `GET /api/admin/staff` (owner). Discord cron routes and `POST /billing/generate-monthly-charges` also accept `x-cron-secret` and skip the staff role matrix.
+**Role matrix (mutations).** GET is allowed for every active role except `GET /api/admin/staff` (owner). Discord cron routes, `POST /billing/generate-monthly-charges`, and `POST /billing/autocharge-subscriptions` also accept `x-cron-secret` and skip the staff role matrix.
 
 | Role | May mutate |
 | --- | --- |
@@ -401,11 +401,11 @@ Creates an **active** subscription for an existing participant on a plan (enroll
 
 For enrollment **without** a first charge, send `create_initial_charge: false`. That is the same helper as the subscription-backfill CLI.
 
-Optional **`initial_payment`** (alias **`prepaid`**) records that the first period was already paid (card, cash, Pay Link, etc.). That path calls RPC `create_subscription_with_initial_payment` (migration `20261211184500`, **in-repo only** — do not `db push` without operator approval) so the subscription, initial charge, payment, allocation, and optional money-in receipt are one transaction. The first period is marked `paid` and does **not** appear in `view_payer_payment_reminders`. Omitting the object leaves the existing unpaid-first-charge enrollment behavior unchanged.
+Optional **`initial_payment`** (alias **`prepaid`**) records that the first period was already paid (card, cash, Pay Link, etc.). That path calls RPC `create_subscription_with_initial_payment` (migration `20261212114236`, applied in production) so the subscription, initial charge, payment, allocation, and optional money-in receipt are one transaction. The first period is marked `paid` and does **not** appear in `view_payer_payment_reminders`. Omitting the object leaves the existing unpaid-first-charge enrollment behavior unchanged.
 
 Optional **`next_charge_date`** sets the billing cursor when the prepaid cycle does not start on the 1st. The initial charge’s `coverage_end` becomes the day before that date, and `automatic_billing_starts_at` / `next_charge_date` persist it. When omitted, enrollment still uses calendar month-end (existing behavior).
 
-Optional **`billing_day`** (`integer` 1–31) stores an anniversary anchor on `subscriptions.billing_day` (migration `20261211200000`, **in-repo only** — do not `db push` without operator approval). When set and `next_charge_date` is omitted, enrollment computes the next anniversary after the initial coverage start (clamped to that month’s last day) and uses it as `next_charge_date`. `null` / omitted keeps calendar-month billing. Invalid values (`0`, `32`, non-integers) are `400 invalid_billing_day`.
+Optional **`billing_day`** (`integer` 1–31) stores an anniversary anchor on `subscriptions.billing_day` (migration `20261212114245`, applied in production). When set and `next_charge_date` is omitted, enrollment computes the next anniversary after the initial coverage start (clamped to that month’s last day) and uses it as `next_charge_date`. `null` / omitted keeps calendar-month billing. Invalid values (`0`, `32`, non-integers) are `400 invalid_billing_day`.
 
 **Body (JSON):**
 
@@ -465,7 +465,7 @@ overrides the API default. Even when explicitly enabled, a free monthly plan
 creates no monetary charge row.
 
 `automatic_billing_starts_at` remains in the enrollment response for compatibility.
-After migration `20261201234420` (in-repo, **not applied to production**), paid
+After migration `20261201234420` (applied in production), paid
 monthly/contract enrollments also persist `next_charge_date` at the following
 period. `POST /api/admin/billing/generate-subscription-charges` bills from that
 cursor. Enrollment still does not configure a payer obligation. Pass
@@ -485,10 +485,8 @@ or date validation failure. Prepaid field errors: `invalid_initial_payment`,
 `invalid_paid_at`, `invalid_next_charge_date`, `invalid_billing_day`, `initial_payment_requires_charge`,
 `initial_charge_required`. `409` `overlapping_active_subscription` when the
 participant already has an intersecting **active** subscription. `401` `unauthorized`;
-`403` `forbidden`. The prepaid RPC is **in-repo only**; apply `20261211184500`
-(and its `create_subscription` / `record_payment` dependencies) before deploying
-an API build that sends `initial_payment`. Apply `20261211200000` before deploying
-an API build that sends `billing_day`.
+`403` `forbidden`. The prepaid RPC (`20261212114236`) and anniversary
+`billing_day` (`20261212114245`) are applied in production.
 
 Bulk enrollment of existing monthly payers is **not** an HTTP flag. Use the
 operator CLI in [subscription-backfill.md](./subscription-backfill.md) (default
@@ -498,7 +496,7 @@ dry-run; `--apply` is enrollment-only with `create_initial_charge: false`).
 
 ### `PATCH /api/admin/billing/subscriptions/:id`
 
-Updates `billing_day` and/or `next_charge_date` on an existing subscription. **Auth:** `requireAdmin`. Mutations: **owner**, **finance**, and **front_desk** (same path prefix as enrollment). Migration `20261211200000` is **in-repo only** — apply it before deploying this route.
+Updates `billing_day` and/or `next_charge_date` on an existing subscription. **Auth:** `requireAdmin`. Mutations: **owner**, **finance**, and **front_desk** (same path prefix as enrollment). Migration `20261212114245` is applied in production.
 
 At least one of `billing_day` or `next_charge_date` is required (`400 no_updates`). `billing_day` is an integer 1–31, or `null` to return to calendar-month billing. `next_charge_date` is `YYYY-MM-DD` or `null` (clears the generator cursor and `automatic_billing_starts_at`). Setting `next_charge_date` also writes `automatic_billing_starts_at` to the same date.
 
@@ -614,7 +612,7 @@ At least one is required. Both may be sent together (AND).
 
 `id` is the current `subscriptions` row UUID (the same id used by `PATCH /billing/subscriptions/:id`). It is `null` when there is no current enrollment.
 
-`billing_day` / `next_charge_date` are `null` when there is no current enrollment, and when the current row still uses calendar-month billing (`billing_day` null). They require migration `20261211200000`.
+`billing_day` / `next_charge_date` are `null` when there is no current enrollment, and when the current row still uses calendar-month billing (`billing_day` null). Migration `20261212114245` is applied in production.
 
 A subscription is current when `status = 'active'`, `starts_at` is today or
 earlier (America/New_York calendar date), and `ends_at` is null or today or
@@ -685,9 +683,9 @@ A subscription is current with the same rule as `GET /billing/subscriptions/curr
 
 ### `POST /api/admin/billing/generate-subscription-charges`
 
-Plan-based recurring generator. Calls service-role-only `generate_subscription_charges(p_dry_run)`. **Auth:** `requireAdmin`. Mutations: **owner** and **finance** (not front_desk, not `x-cron-secret`). Migration `20261201234420` is **in-repo only** — do not `db push` without operator approval.
+Plan-based recurring generator. Calls service-role-only `generate_subscription_charges(p_dry_run)`. **Auth:** `requireAdmin`. Mutations: **owner** and **finance** (not front_desk, not `x-cron-secret`). Migration `20261201234420` is applied in production.
 
-For each **active** `billing_mode = 'monthly'` subscription with `next_charge_date` ≤ America/New_York today, creates one `monthly_period` charge at the (pending or current) plan price and stops at `term_end` / `ends_at`. When `billing_day` is **null** (the default), coverage ends on the last day of that calendar month and `next_charge_date` becomes the 1st of the following month (existing behavior). When `billing_day` is 1–31, the next period starts on that day in the following calendar month, clamped to that month’s last day (`LEAST(billing_day, last_day)`), `period_end` is the day before, and `next_charge_date` advances to that next start (e.g. 16 → Dec 16–Jan 15 then Jan 16; 29 → Dec 29–Jan 28 then Jan 29 → Feb 28 in a common year → Mar 29). Paid-upfront (`billing_mode = 'upfront'`) subscriptions are skipped. Safe to run twice (unique `(subscription_id, period_start)` plus the cursor). Pending plan swaps apply when that next period is billed. Apply `20261201234420` and `20261211200000` before deploying a build that relies on anniversary billing.
+For each **active** `billing_mode = 'monthly'` subscription with `next_charge_date` ≤ America/New_York today, creates one `monthly_period` charge at the (pending or current) plan price and stops at `term_end` / `ends_at`. When `billing_day` is **null** (the default), coverage ends on the last day of that calendar month and `next_charge_date` becomes the 1st of the following month (existing behavior). When `billing_day` is 1–31, the next period starts on that day in the following calendar month, clamped to that month’s last day (`LEAST(billing_day, last_day)`), `period_end` is the day before, and `next_charge_date` advances to that next start (e.g. 16 → Dec 16–Jan 15 then Jan 16; 29 → Dec 29–Jan 28 then Jan 29 → Feb 28 in a common year → Mar 29). Paid-upfront (`billing_mode = 'upfront'`) subscriptions are skipped. Safe to run twice (unique `(subscription_id, period_start)` plus the cursor). Pending plan swaps apply when that next period is billed. Migrations `20261201234420` and `20261212114245` are applied in production.
 
 **Dry-run** (no writes):
 
@@ -724,7 +722,61 @@ curl -sS -X POST "$API/api/admin/billing/generate-subscription-charges" \
 
 Apply success uses `created` for inserted rows and `would_create: 0`. Failures: `400 invalid_dry_run`; `401` / `403`; `500 supabase_not_configured` / `internal_error`.
 
-A guarded `pg_cron` job `generate_subscription_charges_daily` (`15 5 * * *`) is installed by the same migration when the `pg_cron` extension exists; local stacks without it skip the schedule.
+A guarded `pg_cron` job `generate_subscription_charges_daily` (`15 5 * * *`) is installed by the same migration when the `pg_cron` extension exists; local stacks without it skip the schedule. That job bypasses `SUBSCRIPTION_AUTOCHARGE_ENABLED`; the HTTP scheduler below is the supported product path.
+
+### `POST /api/admin/billing/autocharge-subscriptions`
+
+Dedicated scheduler entry for plan-based recurrence. Same RPC as
+`POST /billing/generate-subscription-charges` (`generate_subscription_charges(p_dry_run)`).
+**Auth:** `x-admin-key` **or** `x-cron-secret` when `CRON_SECRET` is set (actor `cron`).
+Staff keys: **owner** and **finance** (not front_desk).
+
+**Off by default.** Unless `SUBSCRIPTION_AUTOCHARGE_ENABLED` is `true` / `1` / `yes` / `on`
+(case-insensitive), the handler returns a 200 no-op and does **not** call the RPC:
+
+```json
+{
+  "ok": true,
+  "disabled": true,
+  "ran_at": "ISO timestamp",
+  "dry_run": false,
+  "created": 0,
+  "would_create": 0,
+  "charge_ids": [],
+  "charges": [],
+  "total_cents": 0
+}
+```
+
+When the flag is on, `dry_run` is accepted in the JSON body or as `?dry_run=true`
+(same parser as the owner/finance route). Apply (`dry_run` omitted/false) writes
+through the existing unique `(subscription_id, period_start)` index; a second
+run the same day returns `created: 0`. Dry-run does not write and does not post
+Discord. After a real apply, the API posts a fail-soft staff Discord line with
+**count and dollar total only** (no member names) to `DISCORD_WEBHOOK_URL`.
+
+```json
+{
+  "ok": true,
+  "disabled": false,
+  "ran_at": "ISO timestamp",
+  "dry_run": false,
+  "created": 1,
+  "would_create": 0,
+  "charge_ids": ["uuid"],
+  "charges": [{ "charge_id": "uuid", "amount_cents": 10000 }],
+  "total_cents": 10000
+}
+```
+
+Failures: `400 invalid_dry_run`; `401` / `403`; `500 supabase_not_configured` /
+`internal_error`. Manual owner/finance generation is unchanged and is **not**
+gated by the env flag.
+
+Cloudflare Worker source `workers/billing-cron/` POSTs this route daily at
+`0 12 * * *` UTC. This repository does not deploy that Worker. Ticks are inert
+until the flag is on. Owner steps (env **names** only): `workers/billing-cron/README.md`
+and [deployment.md](./deployment.md#daily-subscription-autocharge-scheduler).
 
 ### `POST /api/admin/billing/generate-monthly-charges`
 
@@ -765,8 +817,9 @@ A unique obligation ID + period-start index includes voided charges, so retries
 cannot rebill a waived period. The legacy non-void subscription monthly-period
 index remains unchanged. See [obligation design](recurring-billing-obligations.md).
 
-**Deployment remains disabled:** Worker `triggers.crons` is empty. See
-`workers/billing-cron/README.md` for remaining validation and operator gates.
+The Cloudflare Worker no longer calls this obligation route. It now targets
+`POST /billing/autocharge-subscriptions`. Obligation generation stays
+owner/cron-callable here and is still empty in production.
 
 ### `GET /api/admin/billing/obligations`
 
@@ -838,7 +891,7 @@ This is not `POST /billing/subscription-upgrade` (owner/finance, charged prorate
 
 **Auth:** `requireAdmin`. Mutations: **owner**, **finance**, and **front_desk** (same as create).
 
-Calls RPC `change_subscription_plan_no_charge` (migration `20261201234413` plus `20261201234424`, **in-repo only** — do not `db push` without operator approval). Does not call `BillingService.resolveInitialChargePreference`; a charge is never allowed on this path. When `next_charge_date` is null, the plan id is updated immediately still without a charge.
+Calls RPC `change_subscription_plan_no_charge` (migration `20261201234413` plus `20261201234424`, applied in production). Does not call `BillingService.resolveInitialChargePreference`; a charge is never allowed on this path. When `next_charge_date` is null, the plan id is updated immediately still without a charge.
 
 **Body (JSON):**
 
@@ -880,7 +933,7 @@ Provide **exactly one** of `subscription_id` or `person_id`/`participant_id`. HT
 
 `old_subscription_id` and `new_subscription_id` are the same row. `initial_charge_id` is always `null`. `takes_effect_on` is `next_charge_date` when a future period exists.
 
-**Errors:** `400` — `subscription_or_person_id_required`, `subscription_xor_person_id`, `plan_id_required`, `invalid_subscription_id`, `invalid_person_id`, `invalid_plan_id`, `invalid_effective_date`, `invalid_notes`, `invalid_created_by`, `same_plan`, `inactive_plan`; `404` — `no_active_subscription`, `plan_not_found`, `subscription_not_found`, `participant_not_found`; `409` `overlapping_active_subscription`; `401` `unauthorized`; `403` `forbidden`. Missing RPC (migration not applied) is `500` `internal_error`.
+**Errors:** `400` — `subscription_or_person_id_required`, `subscription_xor_person_id`, `plan_id_required`, `invalid_subscription_id`, `invalid_person_id`, `invalid_plan_id`, `invalid_effective_date`, `invalid_notes`, `invalid_created_by`, `same_plan`, `inactive_plan`; `404` — `no_active_subscription`, `plan_not_found`, `subscription_not_found`, `participant_not_found`; `409` `overlapping_active_subscription`; `401` `unauthorized`; `403` `forbidden`. Missing RPC is `500` `internal_error` (the RPC migration is applied in production).
 
 ---
 
@@ -997,7 +1050,7 @@ Migration `20260916174649` is applied in production as of 2026-09-24, so product
 
 ## Billing ledger (Cash App-style)
 
-Person-centric owed / paid / invoice screen. Routes live in `services/api/src/routes/admin/billing-ledger.js`. **Auth:** owner, finance, and front_desk (GET is already open to every staff role). Schema is migration `20261201234416_billing_ledger_invoices.sql` — **not applied to production**. Deploy the API build that selects `charges.participant_id` / `invoices` only after that migration is applied. `charges.source` is added by `20261201234420` (also in-repo, **not applied to production**). Ledger inserts set `source: "manual"` and retry without the column if it is missing, so they still work if only `20261201234416` is applied. Invoice `status=sent` and `sent_at` come from `20261211191000` (also in-repo, **not applied to production**). Apply that migration before deploying an API build that calls `POST /billing/invoices/:invoiceId/mark-sent` or filters `status=sent`.
+Person-centric owed / paid / invoice screen. Routes live in `services/api/src/routes/admin/billing-ledger.js`. **Auth:** owner, finance, and front_desk (GET is already open to every staff role). Schema is migration `20261201234416_billing_ledger_invoices.sql` (applied in production). `charges.source` is added by `20261201234420` (applied). Invoice `status=sent` and `sent_at` come from `20261212114242` (applied). Ledger inserts still set `source: "manual"` and retry without the column if it is missing.
 
 `person_id` and `participant_id` are aliases of the same UUID.
 
@@ -1347,7 +1400,7 @@ Updates **`invoice_status`** for an **`invoice`** entry only.
 
 ### Scheduling (`/api/admin/scheduling/*`)
 
-Session and attendance writes for front-desk workflows. Requires migration **0020** (`sessions.cancelled_at`). Template CRUD uses existing `schedule_templates`. Recurring generation requires migration **20260914202053** (`generate_sessions` RPC + unique `(schedule_template_id, starts_at)`), replaced for Eastern-time conversion and idempotent cancel by **`20261101100500_scheduling_v2_eastern_time_and_cancel_idempotency.sql`** (in-repo until applied). Soft-cancel remains the only session delete.
+Session and attendance writes for front-desk workflows. Requires migration **0020** (`sessions.cancelled_at`). Template CRUD uses existing `schedule_templates`. Recurring generation uses **20260914202053** (`generate_sessions` RPC + unique `(schedule_template_id, starts_at)`), with Eastern-time conversion and idempotent cancel from **`20261101100500_scheduling_v2_eastern_time_and_cancel_idempotency.sql`** (applied in production). Soft-cancel remains the only session delete.
 
 `day_of_week` is ISO-8601 (`1` = Monday … `7` = Sunday). Template `start_time` is America/New_York wall-clock on each matching calendar date. `generate_sessions` converts it to UTC the same way as `gymTime`: the earlier instant when the civil time repeats, and no session when the civil time does not exist.
 
@@ -1498,13 +1551,13 @@ When `enforce_entitlement` is true (default), `present` rows call `can_attend_gr
 
 ### Scheduling v2 (`/api/admin/scheduling-v2/*` and public calendar)
 
-Class catalog, session content, and staff-operated booking. Migrations **`20261101100000_scheduling_v2_classes.sql`**, **`20261101101000_scheduling_v2_session_content.sql`**, **`20261113175150_scheduling_v2_class_description_and_session_link.sql`**, and **`20261113190000_scheduling_v2_bookings.sql`** are in-repo only (not applied to production by this work). Class occurrences are still expanded in the API from weekly `classes` using America/New_York wall-clock (`gymTime`) and are not auto-materialized into `sessions`. `session_content` and `bookings` attach to existing `sessions` rows. `sessions.class_id` optionally points at a class. `sessions.capacity` is an optional per-session seat cap; booking uses it when set, otherwise `classes.capacity`.
+Class catalog, session content, and staff-operated booking. Migrations **`20261101100000`**, **`20261101101000`**, **`20261113175150`**, **`20261113190000`**, **`20261215120000`**, and **`20261215130000`** are applied in production. Staff can materialize weekly `classes` into `sessions` for the next 4 Eastern weeks via `POST /api/admin/scheduling-v2/generate-sessions` (RPC `generate_sessions_from_classes`). `session_content` and `bookings` attach to existing `sessions` rows. `sessions.class_id` optionally points at a class. `sessions.capacity` is an optional per-session seat cap; booking uses it when set, otherwise `classes.capacity`. Class credits (SCH-5) reuse `plan_entitlements` + `entitlement_credits`; migration `20261215140000` needs owner OK before production apply.
 
 Staff mutations follow the existing scheduling RBAC matrix (`owner`, `front_desk`). Finance may **read** classes, session content, and booking rosters and is **forbidden** on writes. Auth is the shared `requireAdmin` middleware: `x-admin-key` **or** cookie session; cookie mutations need `Origin` in `ADMIN_ALLOWED_ORIGINS`.
 
-`day_of_week` is ISO-8601 (`1` = Monday … `7` = Sunday). `start_time` is gym-local `HH:MM` or `HH:MM:SS` in **America/New_York**, the same clock as v1 `schedule_templates.start_time`. `recurrence` is `weekly` only. v2 occurrences are still expanded in the API and are not rows in `sessions`.
+`day_of_week` is ISO-8601 (`1` = Monday … `7` = Sunday). `start_time` is gym-local `HH:MM` or `HH:MM:SS` in **America/New_York**, the same clock as v1 `schedule_templates.start_time`. `recurrence` is `weekly` only. Public occurrences are still expanded from `classes`; staff generation writes matching `sessions` rows.
 
-Class-types, instructors, and v2 session stubs (`/sessions`, `/sessions/:sessionId`, cancel) remain `501 not_implemented`. Session **content** and **bookings** under those sessions are implemented. There are no public or member booking routes in this slice (`/api/member/bookings` stays `501`).
+Seven stub groups still return `501 not_implemented`: admin `scheduling-v2/class-types`, `scheduling-v2/instructors`, and v2 session **create/patch**; public `GET /api/calendar/class-types` and `GET /api/calendar/sessions`; member `GET/POST /api/member/bookings` and `GET /api/member/me`. Session **list**, **cancel**, **content**, and **bookings** under a session id are implemented.
 
 #### `GET /api/admin/scheduling-v2/classes`
 
@@ -1566,6 +1619,90 @@ Hard-deletes the catalog row. Bookings hang off `sessions`, not `classes`; delet
 
 **Errors:** `400` — `invalid_class_id`; `404` — `class_not_found`
 
+#### `POST /api/admin/scheduling-v2/generate-sessions`
+
+Staff-only (owner / `front_desk`). Expands **active** weekly `classes` into `sessions` for the next **4** gym-local calendar days × 7 (`America/New_York`) via RPC `generate_sessions_from_classes` (`service_role` execute only). No scheduler. Optional `class_id` limits generation to one class. Optional `start` / `end` (`YYYY-MM-DD`) override the default window; both must be sent together. Inclusive range, max 28 calendar days.
+
+`session_label` is the class `name`. `class_id` and `capacity` are copied from the class. `starts_at` is class `start_time` interpreted as **America/New_York** wall-clock and stored in UTC (same `ny_wall_clock_to_utc` / `gymTime` rules as `generate_sessions`). Spring-forward nonexistent times are omitted and are not counted as skipped.
+
+Generating the same range twice does not create duplicates: unique `(class_id, starts_at)` (including cancelled sessions). Retry response: `created_count: 0` and `skipped_count` for already-present occurrences.
+
+**Body (JSON, all optional):**
+
+```json
+{
+  "start": "2026-06-01",
+  "end": "2026-06-28",
+  "class_id": "uuid optional"
+}
+```
+
+Omit `start` and `end` to use gym-today through gym-today + 27 days.
+
+**Response:** `{ "ok": true, "start", "end", "created_count", "skipped_count", "created": [ session rows ] }`
+
+**Errors:** `400` — `invalid_start`, `invalid_end`, `end_must_be_on_or_after_start`, `range_too_long`, `invalid_class_id`, `class_inactive`; `404` — `class_not_found`; `403` — `forbidden` (finance)
+
+Migration `20261215120000_generate_sessions_from_classes.sql` is applied in production.
+
+#### `GET /api/admin/scheduling-v2/sessions`
+
+Staff session list with seat counts. Default window is the next **14** gym-local calendar days when `start` / `end` are omitted. Both `start` and `end` must be sent together (`YYYY-MM-DD`). Bounds are UTC day start/end on `starts_at`, matching v1 `GET /api/admin/scheduling/sessions`. Cancelled sessions are omitted unless `include_cancelled=true`.
+
+**Query:** `start`, `end`, `include_cancelled=true`, `limit` (default 50, max 200, clamped), `offset` (default 0)
+
+**Response:**
+
+```json
+{
+  "ok": true,
+  "start": "2026-06-01",
+  "end": "2026-06-14",
+  "limit": 50,
+  "offset": 0,
+  "rowCount": 1,
+  "rows": [
+    {
+      "id": "uuid",
+      "starts_at": "2026-06-01T23:00:00.000Z",
+      "ends_at": "2026-06-02T00:00:00.000Z",
+      "session_label": "Class 1",
+      "schedule_template_id": null,
+      "class_id": "uuid",
+      "notes": null,
+      "cancelled_at": null,
+      "created_at": "2026-05-01T00:00:00.000Z",
+      "updated_at": "2026-05-01T00:00:00.000Z",
+      "capacity": 16,
+      "booked_count": 10,
+      "occupied_count": 12,
+      "open_count": 4,
+      "waitlist_count": 3
+    }
+  ]
+}
+```
+
+`capacity` is `sessions.capacity` or, if that is null, `classes.capacity`. `occupied_count` is `booked` + `attended` + `no_show`. `booked_count` is status `booked` only. `open_count` is `max(0, capacity - occupied_count)` or `null` when capacity is unset.
+
+**Errors:** `400` — `invalid_pagination`, `invalid_start`, `invalid_end`, `end_must_be_on_or_after_start`
+
+#### `GET /api/admin/scheduling-v2/sessions/:sessionId`
+
+**Response:** `{ "ok": true, "session": { ... } }` (same session object as the list row)
+
+**Errors:** `400` — `invalid_session_id`; `404` — `session_not_found`
+
+#### `POST /api/admin/scheduling-v2/sessions/:sessionId/cancel`
+
+Soft-cancel via RPC `cancel_session`. Repeat cancel is a no-op (`already_cancelled: true`, original `cancelled_at`). Finance is forbidden.
+
+**Response:** `{ "ok": true, "already_cancelled": false, "session": { ... } }`
+
+**Errors:** `400` — `invalid_session_id`; `404` — `session_not_found`; `403` — `forbidden`
+
+`POST /api/admin/scheduling-v2/sessions` and `PATCH /api/admin/scheduling-v2/sessions/:sessionId` stay `501 not_implemented`. Create/patch remain on v1 `/api/admin/scheduling/sessions`.
+
 #### `GET /api/admin/scheduling-v2/session-content`
 
 List session content. Staff see every visibility, including `members`.
@@ -1618,7 +1755,7 @@ Hard-deletes the content row. The session remains.
 
 `members` is stored and visible on these staff routes. No member API serves it until lane A4.
 
-Booking RPCs (`book_session`, `cancel_booking`, `check_in_booking`, `mark_booking_no_show`) are `service_role` execute-only. They lock the session row. Credits and charges are **not** written; statuses are the later hook.
+Booking RPCs (`book_session`, `cancel_booking`, `check_in_booking`, `mark_booking_no_show`) are `service_role` execute-only. They lock the session row. Limited `booked` rows hold a class credit; check-in consumes it; early cancel releases it. Waitlist does not hold until promoted. Staff-key callers also pass `p_staff_user_id` (`staff_users.id`) so `booked_by` / `cancelled_by` / `checked_in_by` / `no_show_by` store the UUID. Optional `p_override` / JSON `override` books without a hold. Shared `ADMIN_API_KEY` and cookie sessions leave UUID actor columns null. JSON `created_by` / `cancelled_by` / `checked_in_by` / `no_show_by` stay text actor labels; JSON `booked_by` is the staff UUID or `null`; JSON `credit_state` is `none` / `held` / `consumed` / `released`. Migration `20261215150000_booking_credit_holds.sql` needs owner OK before production apply.
 
 #### `GET /api/admin/scheduling-v2/sessions/:sessionId/bookings`
 
@@ -1645,6 +1782,7 @@ Roster for one session. Requires a `sessions` row. Rows are ordered booked, wait
       "session_id": "uuid",
       "participant_id": "uuid",
       "status": "booked",
+      "credit_state": "held",
       "created_at": "2026-05-01T12:00:00.000Z",
       "updated_at": "2026-05-01T12:00:00.000Z",
       "cancelled_at": null,
@@ -1652,6 +1790,7 @@ Roster for one session. Requires a `sessions` row. Rows are ordered booked, wait
       "no_show_at": null,
       "promoted_at": null,
       "created_by": "staff:uuid",
+      "booked_by": "uuid-or-null",
       "cancelled_by": null,
       "checked_in_by": null,
       "no_show_by": null,
@@ -1667,17 +1806,17 @@ Roster for one session. Requires a `sessions` row. Rows are ordered booked, wait
 
 #### `POST /api/admin/scheduling-v2/sessions/:sessionId/bookings`
 
-Create a booking for a participant. Full sessions waitlist in FIFO order (HTTP 200, `status: "waitlisted"`). Duplicate active bookings return `already_booked`. Cancelled sessions return `booking_closed`. No credit is held.
+Create a booking for a participant. Full sessions waitlist in FIFO order (HTTP 200, `status: "waitlisted"`). Duplicate active bookings return `already_booked`. Cancelled sessions return `booking_closed`. Limited plans **hold** one class credit when the row is `booked`. Waitlisted rows do not hold until promoted. Unlimited plans, access overrides, and staff `override: true` do not hold. A limited participant with no remaining credit is `409 no_credit` unless `override` is true. Auto-promotion skips waitlisted people who cannot hold a credit.
 
-**Body:** `{ "participant_id": "uuid" }`
+**Body:** `{ "participant_id": "uuid", "override": false }`
 
 **Response:** `{ "ok": true, "booking": { ... } }` (same booking fields as the roster row, without `participant`)
 
-**Errors:** `400` — `invalid_session_id`, `invalid_participant_id`, `capacity_not_configured`; `404` — `session_not_found`, `participant_not_found`; `409` — `already_booked`, `booking_closed`
+**Errors:** `400` — `invalid_session_id`, `invalid_participant_id`, `capacity_not_configured`; `404` — `session_not_found`, `participant_not_found`; `409` — `already_booked`, `booking_closed`, `no_credit`
 
 #### `POST /api/admin/scheduling-v2/bookings/:bookingId/cancel`
 
-Cancel a booked or waitlisted row via `cancel_booking`. More than 3 elapsed hours before `starts_at` → `cancelled`. At or inside 3 hours (including exactly 3h) → `late_cancelled`. Both free the spot. A booked cancel auto-promotes the oldest waitlisted row. A waitlist cancel does not. Repeat cancel is a no-op (`200` with the existing row, `promoted: null`). Attended and no-show rows return `not_booked`.
+Cancel a booked or waitlisted row via `cancel_booking`. More than 3 elapsed hours before `starts_at` → `cancelled` and a held credit is **released**. At or inside 3 hours (including exactly 3h) → `late_cancelled` and a held credit is **consumed**. Both free the spot. A booked cancel auto-promotes the oldest waitlisted row that can hold a credit (people with none left stay waitlisted). A waitlist cancel does not. Repeat cancel is a no-op (`200` with the existing row, `promoted: null`). Attended and no-show rows return `not_booked`. Auto-promotion posts a first-name-only notice to `DISCORD_WEBHOOK_URL` (same helper as the daily digest). Missing webhook or Discord errors are fail-soft and do not change the HTTP result.
 
 **Response:** `{ "ok": true, "booking": { ... }, "promoted": { ... } | null }`
 
@@ -1685,19 +1824,109 @@ Cancel a booked or waitlisted row via `cancel_booking`. More than 3 elapsed hour
 
 #### `POST /api/admin/scheduling-v2/bookings/:bookingId/check-in`
 
-Marks a booked row `attended`. Repeat check-in is a no-op. Waitlisted, cancelled, and no-show rows return `not_booked`. No credit is consumed in this slice.
+Marks a booked row `attended` and **consumes** a held class credit (`credit_state: "consumed"`). Repeat check-in is a no-op. Waitlisted, cancelled, and no-show rows return `not_booked`. When the participant has no `waivers` row, the response includes `waiver_warning: true` but check-in still succeeds. A valid waiver is any `waivers` row for that participant.
 
-**Response:** `{ "ok": true, "booking": { ... } }`
+**Response:** `{ "ok": true, "booking": { ... }, "waiver_warning": false }`
 
 **Errors:** `400` — `invalid_booking_id`; `404` — `booking_not_found`; `409` — `not_booked`
 
 #### `POST /api/admin/scheduling-v2/bookings/:bookingId/no-show`
 
-Marks a booked row `no_show` at or after `starts_at`. Does not promote the waitlist. Repeat no-show is a no-op. Before start → `booking_closed`.
+Marks a booked row `no_show` at or after `starts_at` and **consumes** a held class credit. Does not promote the waitlist. Repeat no-show is a no-op. Before start → `booking_closed`.
 
 **Response:** `{ "ok": true, "booking": { ... } }`
 
 **Errors:** `400` — `invalid_booking_id`; `404` — `booking_not_found`; `409` — `not_booked`, `booking_closed`
+
+#### `GET /api/admin/scheduling-v2/participants/:participantId/credits`
+
+Current class-credit snapshot for one participant. 1 credit = 1 class. Unlimited matching group entitlements never use credits (`mode: "unlimited"`, `remaining: null`). Limited weekly quantity comes from `plan_entitlements` (`calendar_week`, Monday). The gym week is the America/New_York Monday, not UTC `date_trunc('week')`.
+
+**Query:** optional `session_id` (uuid) to pick weekday vs open-mat kind from that session; optional `week_start` (`YYYY-MM-DD`, Eastern Monday, noon Eastern used as `p_at`). Default is the current gym week and weekday kind.
+
+**Response:**
+```json
+{
+  "ok": true,
+  "credits": {
+    "participant_id": "uuid",
+    "week_start": "2026-12-14",
+    "kind": "weekday",
+    "mode": "limited",
+    "weekly_limit": 1,
+    "adjustments": 0,
+    "held": 0,
+    "consumed": 0,
+    "spent": 0,
+    "remaining": 1,
+    "entitlement_id": "uuid",
+    "applies_to": "weekday",
+    "access_override": false
+  }
+}
+```
+
+`mode` is `limited`, `unlimited`, or `none`. `held` / `consumed` count booking credit states for this gym week and kind. `access_override` is true when an `access_overrides` row is still in force; those participants book without holding a credit. Affiliate money RPCs (`apply_credits_to_account`, `get_referrer_credit_balance`) are unrelated.
+
+**Errors:** `400` — `invalid_participant_id`, `invalid_session_id`, `invalid_week_start`; `404` — `participant_not_found`, `session_not_found`
+
+#### `POST /api/admin/scheduling-v2/participants/:participantId/credits/adjust`
+
+Staff grant or deduction on the existing `entitlement_credits` ledger. Quantity is a non-zero signed integer. Reason is required (trimmed, 1–500). Week-scoped adjustments reset the following Eastern Monday. Omit `week_start` to use the current gym week. A null `week_start` is not accepted on HTTP (always week-scoped); rolling bonuses stay a database-only option.
+
+**Body:** `{ "quantity": 1, "reason": "makeup class", "week_start": "2026-12-14" }`
+
+**Response:** `{ "ok": true, "adjustment": { "id", "participant_id", "quantity", "reason", "week_start", "issued_at", "issued_by" }, "credits": { ...same as GET... } }`
+
+`issued_by` is `staff_users.id` when a staff key called (AUTH-2). Shared `ADMIN_API_KEY` and cookie sessions leave it null. Finance is read-only (`403 forbidden`).
+
+**Errors:** `400` — `invalid_participant_id`, `invalid_quantity`, `invalid_reason`, `invalid_week_start`; `404` — `participant_not_found`; `403` — `forbidden`
+
+Needs owner OK before production apply of migration `20261215140000_class_credits.sql`.
+
+#### `GET /api/admin/scheduling-v2/reports/attendance`
+
+Read-only per-session attendance counts for a date range. Counts bookings whose session `starts_at` falls in the inclusive UTC day window (same bounds as `GET /sessions`). Default window is the last **14** gym-local days when `from` / `to` are omitted. Both must be sent together. Max range **92** days.
+
+**Query:** `from`, `to` (`YYYY-MM-DD`)
+
+**Response:**
+```json
+{
+  "ok": true,
+  "from": "2026-12-15",
+  "to": "2026-12-16",
+  "rowCount": 1,
+  "rows": [
+    {
+      "session_id": "uuid",
+      "starts_at": "2026-12-15T00:00:00.000Z",
+      "ends_at": "2026-12-15T01:00:00.000Z",
+      "session_label": "Gi Fundamentals",
+      "class_id": "uuid",
+      "cancelled_at": null,
+      "booked": 2,
+      "checked_in": 1,
+      "no_shows": 0,
+      "late_cancels": 1
+    }
+  ]
+}
+```
+
+`booked` is status `booked` only. Finance may read.
+
+**Errors:** `400` — `invalid_from`, `invalid_to`, `end_must_be_on_or_after_start`, `range_too_long`
+
+#### `GET /api/admin/scheduling-v2/reports/participants`
+
+Read-only per-participant totals for the same date range: `classes_attended` (status `attended`) and `credits_used` (`credit_state` `consumed`).
+
+**Query:** `from`, `to` (`YYYY-MM-DD`)
+
+**Response:** `{ "ok": true, "from", "to", "rowCount", "rows": [ { "participant_id", "full_name", "email", "classes_attended", "credits_used" } ] }`
+
+**Errors:** same as the session report.
 
 #### `GET /api/calendar/occurrences` (public)
 
@@ -1708,6 +1937,8 @@ Per-IP rate limit (default **60 / 15 minutes**, env `CALENDAR_OCCURRENCES_RATE_L
 `429 { "ok": false, "error": "rate_limited" }`.
 
 Optional `Authorization: Bearer …` is accepted and ignored. It does not reveal `members` or `staff` session content.
+
+Each occurrence includes `session_id` and `open_spots` when a unique non-cancelled `sessions` row matches `class_id` + `starts_at`. Unmaterialized (or ambiguous) occurrences have `session_id: null` and `open_spots` equal to class `capacity`. `open_spots` is `max(0, capacity - occupied)` for a matched session; waitlisted rows do not occupy a seat. Occupying statuses are `booked`, `attended`, and `no_show`.
 
 When exactly one non-cancelled `sessions` row shares an occurrence's `starts_at` and its `session_label` equals the class `name`, and that session's `session_content.visibility` is `public`, the occurrence includes:
 
@@ -1740,13 +1971,15 @@ Otherwise the occurrence has no `content` key. `staff` and `members` rows are no
       "capacity": 16,
       "gym_date": "2026-11-09",
       "starts_at": "2026-11-10T00:00:00.000Z",
-      "ends_at": "2026-11-10T01:30:00.000Z"
+      "ends_at": "2026-11-10T01:30:00.000Z",
+      "session_id": "uuid or null",
+      "open_spots": 16
     }
   ]
 }
 ```
 
-There is no booking field, no roster, and no reserved seat count. `starts_at` / `ends_at` are UTC instants.
+There is no roster and no waitlist names. `starts_at` / `ends_at` are UTC instants.
 
 **Errors:** `500` — `supabase_not_configured` / `server_error`; `429` — `rate_limited`
 
@@ -1812,7 +2045,7 @@ Posts a **daily summary** to Discord: new **`marketing_leads`** in the last 24 h
 
 ### `POST /api/admin/participants/placeholders`
 
-Create a name-only placeholder participant, bind an account, and optionally enroll in a plan **without** an initial charge. Calls RPC `create_placeholder_participant` (migration `20261124120000`, in-repo until applied). The RPC is one transaction: participant + account + `account_members` + optional `create_subscription(..., create_initial_charge := false)`. Failure rolls back every row.
+Create a name-only placeholder participant, bind an account, and optionally enroll in a plan **without** an initial charge. Calls RPC `create_placeholder_participant` (migration `20261124120000`, applied in production). The RPC is one transaction: participant + account + `account_members` + optional `create_subscription(..., create_initial_charge := false)`. Failure rolls back every row.
 
 **Auth:** `requireAdmin`. Mutations: **owner** and **front_desk**. **finance** is `403 forbidden`.
 
@@ -2075,7 +2308,7 @@ For all operator apps:
 - Paste **x-admin-key** (shared owner key or personal staff key) only in trusted sessions; do not commit keys.
 
 
-## Payer reporting and covered entitlements (local, pending rollout)
+## Payer reporting and covered entitlements (schema applied; UI rollout pending)
 
 Migration `20261001080133_obligation_reporting_entitlements.sql` adds two read-only
 slugs to `GET /api/admin/reporting/views/:slug`:

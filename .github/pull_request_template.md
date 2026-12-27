@@ -1,3 +1,14 @@
+## Stack
+
+Fill this in for every PR in a stacked release. Leave **Depends on** blank for the first PR (it targets `develop`).
+
+- **Stack position:** _of_ (example: `2 of 5`)
+- **Base branch:** (`develop` for PR 1; otherwise the previous PR's branch)
+- **Depends on:** PR # (omit for the first PR in the stack)
+- **Release name:** (example: `Release 1 (Clean base)`)
+- **DB migration:** Yes / No
+  - [ ] If **Yes**: owner OK is required before applying this migration to production (`supabase db push` / Dashboard). Do not apply from this PR.
+
 ## Summary
 
 Describe the change in 1–2 sentences.
@@ -34,8 +45,11 @@ Why is this change needed? Link issues or task briefs.
 
 ## Testing
 
+What ran, and what CI will run for this PR.
+
 - Unit/integration/e2e updates
 - PDF hash snapshots (if applicable)
+- Local-only scripts (if any) and whether they ran here
 
 ## Docs
 
@@ -47,4 +61,4 @@ Why is this change needed? Link issues or task briefs.
 - [ ] Tests pass (`npm --workspace services/api run test`, waiver guard if schema-touched)
 - [ ] No secrets committed
 - [ ] Acceptance criteria met
-
+- [ ] Stacked: this PR's base is the previous feature branch (or `develop` for PR 1)

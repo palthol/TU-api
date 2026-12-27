@@ -1,8 +1,11 @@
 import { parsePagination, parseUuid } from '../../lib/adminRequestValidation.js';
 import { sendDatabaseError } from '../../lib/exposeSupabaseError.js';
+import { OCCUPYING_STATUSES } from '../../lib/bookingStatuses.js';
+import { AUTH_METHOD } from '../../lib/staffAuth.js';
+import { notifyWaitlistPromotion } from '../../lib/waitlistPromotionNotice.js';
 
 export const BOOKING_COLUMNS =
-  'id, session_id, participant_id, status, created_at, updated_at, cancelled_at, checked_in_at, no_show_at, promoted_at, created_by, cancelled_by, checked_in_by, no_show_by';
+  'id, session_id, participant_id, status, credit_state, created_at, updated_at, cancelled_at, checked_in_at, no_show_at, promoted_at, created_by, booked_by, cancelled_by, cancelled_by_label, checked_in_by, checked_in_by_label, no_show_by, no_show_by_label';
 
 const STATUS_RANK = {
   booked: 0,
@@ -13,7 +16,7 @@ const STATUS_RANK = {
   late_cancelled: 5,
 };
 
-const OCCUPYING_STATUSES = new Set(['booked', 'attended', 'no_show']);
+export { OCCUPYING_STATUSES };
 
 function actorLabel(req) {
   const label = req.staff?.actorLabel;
@@ -23,6 +26,34 @@ function actorLabel(req) {
   return trimmed;
 }
 
+function staffUserId(req) {
+  if (req.staff?.authMethod !== AUTH_METHOD.STAFF_KEY) return null;
+  return parseUuid(req.staff.id);
+}
+
+/** True when the participant has at least one waivers row. Lookup errors fail-soft to a warning. */
+async function missingValidWaiver(supabase, participantId) {
+  if (!participantId) return true;
+  const { data, error } = await supabase
+    .from('waivers')
+    .select('id')
+    .eq('participant_id', participantId)
+    .limit(1);
+  if (error) {
+    console.error('check_in_booking.waiver_lookup', error?.message || error);
+    return true;
+  }
+  return !Array.isArray(data) || data.length === 0;
+}
+
+function textActor(row, labelKey, uuidKey) {
+  const label = row?.[labelKey];
+  if (typeof label === 'string' && label) return label;
+  const value = row?.[uuidKey];
+  if (typeof value === 'string' && value && !parseUuid(value)) return value;
+  return null;
+}
+
 function publicBooking(row) {
   if (!row || typeof row !== 'object') return null;
   return {
@@ -30,6 +61,7 @@ function publicBooking(row) {
     session_id: row.session_id,
     participant_id: row.participant_id,
     status: row.status,
+    credit_state: row.credit_state ?? 'none',
     created_at: row.created_at,
     updated_at: row.updated_at,
     cancelled_at: row.cancelled_at ?? null,
@@ -37,9 +69,10 @@ function publicBooking(row) {
     no_show_at: row.no_show_at ?? null,
     promoted_at: row.promoted_at ?? null,
     created_by: row.created_by ?? null,
-    cancelled_by: row.cancelled_by ?? null,
-    checked_in_by: row.checked_in_by ?? null,
-    no_show_by: row.no_show_by ?? null,
+    booked_by: parseUuid(row.booked_by),
+    cancelled_by: textActor(row, 'cancelled_by_label', 'cancelled_by'),
+    checked_in_by: textActor(row, 'checked_in_by_label', 'checked_in_by'),
+    no_show_by: textActor(row, 'no_show_by_label', 'no_show_by'),
   };
 }
 
@@ -54,7 +87,7 @@ function sortRoster(rows) {
   });
 }
 
-function effectiveCapacity(session, classRow) {
+export function effectiveCapacity(session, classRow) {
   if (session?.capacity != null) return session.capacity;
   if (classRow?.capacity != null) return classRow.capacity;
   return null;
@@ -163,6 +196,8 @@ export function registerAdminSchedulingV2BookingRoutes(router, { supabase } = {}
         p_session_id: sessionId,
         p_participant_id: participantId,
         p_actor: actorLabel(req),
+        p_staff_user_id: staffUserId(req),
+        p_override: req.body?.override === true,
       });
       if (error) {
         return sendDatabaseError(res, error, {
@@ -187,8 +222,13 @@ export function registerAdminSchedulingV2BookingRoutes(router, { supabase } = {}
       const { data, error } = await supabase.rpc('cancel_booking', {
         p_booking_id: bookingId,
         p_actor: actorLabel(req),
+        p_staff_user_id: staffUserId(req),
       });
       if (error) return sendDatabaseError(res, error, { context: 'cancel_booking' });
+
+      if (data?.promoted) {
+        await notifyWaitlistPromotion({ supabase, promoted: data.promoted });
+      }
 
       return res.json({
         ok: true,
@@ -210,10 +250,16 @@ export function registerAdminSchedulingV2BookingRoutes(router, { supabase } = {}
       const { data, error } = await supabase.rpc('check_in_booking', {
         p_booking_id: bookingId,
         p_actor: actorLabel(req),
+        p_staff_user_id: staffUserId(req),
       });
       if (error) return sendDatabaseError(res, error, { context: 'check_in_booking' });
 
-      return res.json({ ok: true, booking: publicBooking(data) });
+      const waiverWarning = await missingValidWaiver(supabase, data?.participant_id);
+      return res.json({
+        ok: true,
+        booking: publicBooking(data),
+        waiver_warning: waiverWarning,
+      });
     } catch (e) {
       console.error(e);
       return res.status(500).json({ ok: false, error: 'server_error' });
@@ -229,6 +275,7 @@ export function registerAdminSchedulingV2BookingRoutes(router, { supabase } = {}
       const { data, error } = await supabase.rpc('mark_booking_no_show', {
         p_booking_id: bookingId,
         p_actor: actorLabel(req),
+        p_staff_user_id: staffUserId(req),
       });
       if (error) return sendDatabaseError(res, error, { context: 'mark_booking_no_show' });
 

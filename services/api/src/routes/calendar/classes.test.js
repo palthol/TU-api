@@ -18,11 +18,17 @@ function createClassesFixture(rows) {
           state.filters.push({ col, val });
           return api;
         },
+        in() {
+          return api;
+        },
+        is() {
+          return api;
+        },
         order() {
           return api;
         },
         then(resolve, reject) {
-          if (table === 'session_content') {
+          if (table === 'session_content' || table === 'sessions' || table === 'bookings') {
             return Promise.resolve({ data: [], error: null }).then(resolve, reject);
           }
           if (table !== 'classes') {

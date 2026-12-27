@@ -41,7 +41,9 @@ A single-operator guide for **building**, **maintaining**, and **using** this ap
   - `ADMIN_API_KEY` (required for `/api/admin/*` and the on-demand PDF route)
   - Optional: `PORT`, `ALLOWED_ORIGIN` (defaults to `*` when unset), `CRON_SECRET`
     (required on the API **and** the Render cron job once Discord digest is
-    scheduled; header `x-cron-secret`), `DISCORD_WEBHOOK_URL` (API service only),
+    scheduled, and on the Cloudflare billing Worker once autocharge is deployed;
+    header `x-cron-secret`), `SUBSCRIPTION_AUTOCHARGE_ENABLED` (default off;
+    dedicated autocharge route no-ops until true), `DISCORD_WEBHOOK_URL` (API service only),
     `SLACK_WEBHOOK_URL`, Cloudflare viewer vars
     (`CF_ACCESS_TEAM_DOMAIN`, `CF_ACCESS_AUD`, `WAIVER_VIEWER_DEV_BYPASS`,
     `WAIVER_VIEWER_ALLOWED_EMAILS`), storage (`SIGNATURES_BUCKET`, `WAIVERS_BUCKET`),
@@ -81,12 +83,11 @@ Or run the SQL files in **version order** (`0001` through `0020`, then
 `20260608191715`, then any later timestamped files) in the Supabase Dashboard →
 SQL Editor. Prefer `npm run supabase:push` when the CLI project is linked.
 
-Applied live history (verified with production `list_migrations` 2026-09-24):
-`0001`–`0020`, `20260608191715`, `20260914150818`, `20260914185843`,
-`20260914202053`, `20260916174649`, `20260916225225`,
-`20260921185003`, and `20260921221500`. There are no known repository
-migrations from this set still pending production application. See
-[api-schema-audit.md](./api-schema-audit.md) for the historical audit context.
+Applied live history (verified with production `schema_migrations` 2026-12-14):
+`0001`–`0020`, then every timestamped file in `supabase/migrations/` through
+`20261212114245`. There are no known repository migrations still pending
+production application. See [current-state.md](./current-state.md) and
+[api-schema-audit.md](./api-schema-audit.md).
 
 What the numbered files do:
 
@@ -104,14 +105,23 @@ What the numbered files do:
 - **20260914150818** — `waivers.idempotency_key` (formerly `0022`; applied)
 - **20260914185843** — `staff_users` / staff audit (formerly `0023`; applied)
 - **20260914202053** — `generate_sessions` RPC (formerly `0024`; applied)
+- **20261215120000** — `generate_sessions_from_classes` + unique `(class_id, starts_at)` (applied)
+- **20261215130000** — booking staff UUID actors (`booked_by` / `cancelled_by` / `checked_in_by` / `no_show_by`) (applied)
+- **20261215140000** — class credits (`gym_week_start`, `entitlement_credits.issued_by` / `week_start`, `class_credit_balance`, `adjust_class_credits`) (in-repo; needs owner OK before production apply)
+- **20261215150000** — booking credit holds (`bookings.credit_state`, hold/consume/release, `p_override`) (in-repo; needs owner OK before production apply)
+- **20261215160000** — late cancel and no-show consume a held class credit (in-repo; needs owner OK before production apply)
 - **20260916174649** — atomic/idempotent `record_payment` RPC (applied)
 - **20260916225225** — payment processor reference fields (applied)
 - **20260921185003** — V1 subscription charge-generation safety and `automatic_billing_starts_at` (applied)
 - **20260921221500** — monthly-period uniqueness scope and per-class conversion billing baseline (applied)
-- **20261124120000** — placeholder participants + `create_placeholder_participant` (in-repo; do not apply to production from that change)
-- **20261211184500** — `create_subscription_with_initial_payment` prepaid enrollment helper (in-repo; do not apply to production from this change)
-- **20261211191000** — formal invoice `sent` status + `sent_at` (in-repo; do not apply to production from this change)
-- **20261211200000** — `subscriptions.billing_day` anniversary billing for `generate_subscription_charges` (in-repo; do not apply to production from this change)
+- **20260930063526**–**20261003045729** — payer obligations, reporting/entitlements, serialized enrollment (applied)
+- **20261101100000**–**20261113190000** — scheduling v2 classes, Eastern cancel, session content, class/session link, bookings (applied)
+- **20261124120000** — placeholder participants + `create_placeholder_participant` (applied)
+- **20261201234413**–**20261201234424** — no-charge plan change, ledger invoices, recurring billing (applied)
+- **20261204185927** — trigger `search_path` + table-grant hardening (applied)
+- **20261212114236** — `create_subscription_with_initial_payment` prepaid enrollment helper (applied)
+- **20261212114242** — formal invoice `sent` status + `sent_at` (applied)
+- **20261212114245** — `subscriptions.billing_day` anniversary billing for `generate_subscription_charges` (applied)
 
 ### 2.4 Make yourself admin
 
@@ -205,8 +215,8 @@ Preferred operator path is the **admin API** ([admin-api.md](./admin-api.md)): s
 - **Plans** — Insert into `plan_definitions` (name, plan_category, billing_cadence, price_cents, etc.). Then add rows to `plan_entitlements` (e.g. group sessions or private minutes, limit_type, quantity, reset_rule like `calendar_week`).
 - **Accounts** — One row per payer (family or individual). Optionally set primary_contact_*, notes.
 - **Linking participants to accounts** — Insert into `account_members` (account_id, participant_id, role: member | payer | guardian).
-- **Subscriptions** — Prefer `POST /api/admin/billing/subscriptions`. Omit `create_initial_charge` to create the initial charge automatically for a paid monthly plan; free/non-monthly plans do not receive one. An explicit `false` skips the entire current billing period and persists `next_charge_date` / `automatic_billing_starts_at` for the next period, so the daily generator cannot recreate the suppressed charge. To enroll someone who already paid the first period, send optional `initial_payment` / `prepaid` (`amount_cents`, `method`, optional `paid_at` / `reference` / `notes`) and optional `next_charge_date` when their cycle is not the 1st; that path needs in-repo migration `20261211184500` and does not leave the first charge overdue. Optional `billing_day` (1–31) stores an anniversary anchor (`20261211200000`, in-repo); omit it to keep calendar-month billing. `PATCH /api/admin/billing/subscriptions/:id` can set `billing_day` / `next_charge_date` later. Already-enrolled people return `409 overlapping_active_subscription`. `plan_id` and `start_date` are accepted as aliases. To change an existing active plan **without charging**, use `POST /api/admin/billing/subscription-plan-change` (owner/finance/front_desk; in-repo RPC `change_subscription_plan_no_charge`, not applied to production until approved). The new plan takes effect at the **next billing date**; the current paid period is unchanged. Do not use `POST /billing/subscription-upgrade` for that — it creates a prorated charge. To enroll today’s monthly payers from a reviewed CSV, use the dry-run CLI in [subscription-backfill.md](./subscription-backfill.md) (no charges or obligations).
-- **Charges** — Recurring plan charges: `POST /api/admin/billing/generate-subscription-charges` with `{ "dry_run": true }` first (owner/finance; in-repo, not applied to production). Obligation-era `POST /api/admin/billing/generate-monthly-charges` still exists. See section 5.2.
+- **Subscriptions** — Prefer `POST /api/admin/billing/subscriptions`. Omit `create_initial_charge` to create the initial charge automatically for a paid monthly plan; free/non-monthly plans do not receive one. An explicit `false` skips the entire current billing period and persists `next_charge_date` / `automatic_billing_starts_at` for the next period, so the daily generator cannot recreate the suppressed charge. To enroll someone who already paid the first period, send optional `initial_payment` / `prepaid` (`amount_cents`, `method`, optional `paid_at` / `reference` / `notes`) and optional `next_charge_date` when their cycle is not the 1st; prepaid enrollment is migration `20261212114236` (applied). Optional `billing_day` (1–31) stores an anniversary anchor (`20261212114245`, applied); omit it to keep calendar-month billing. `PATCH /api/admin/billing/subscriptions/:id` can set `billing_day` / `next_charge_date` later. Already-enrolled people return `409 overlapping_active_subscription`. `plan_id` and `start_date` are accepted as aliases. To change an existing active plan **without charging**, use `POST /api/admin/billing/subscription-plan-change` (owner/finance/front_desk; RPC `change_subscription_plan_no_charge`, applied). The new plan takes effect at the **next billing date**; the current paid period is unchanged. Do not use `POST /billing/subscription-upgrade` for that — it creates a prorated charge. To enroll today’s monthly payers from a reviewed CSV, use the dry-run CLI in [subscription-backfill.md](./subscription-backfill.md) (no charges or obligations).
+- **Charges** — Recurring plan charges: `POST /api/admin/billing/generate-subscription-charges` with `{ "dry_run": true }` first (owner/finance; applied in production). Obligation-era `POST /api/admin/billing/generate-monthly-charges` still exists. See section 5.2.
 - **Payments** — Insert into `payments` (account_id, amount_cents, method, etc.). Then insert into `payment_allocations` (payment_id, charge_id, amount_cents). Mark charges as paid when fully covered (update `charges.status` to `'paid'`).
 - **Sessions** — Insert into `sessions` (starts_at, ends_at, optional schedule_template_id, session_label).
 - **Attendance** — Insert into `attendance_records` (session_id, participant_id, status: present | no_show | cancelled). “Present” consumes group session entitlements.
@@ -229,7 +239,7 @@ Preferred operator path is the **admin API** ([admin-api.md](./admin-api.md)): s
 
 ### 5.2 Monthly charge generation
 
-Plan-based recurrence (in-repo, **not applied to production**; migrations `20261201234420` / `20261201234424`):
+Plan-based recurrence (migrations `20261201234420` / `20261201234424`, applied in production):
 
 - **Dry-run:** `POST /api/admin/billing/generate-subscription-charges` with `{ "dry_run": true }` (owner/finance `x-admin-key`).
 - **Apply:** same route with `{ "dry_run": false }` or an empty body.
@@ -260,12 +270,15 @@ date and does not generate prior months. Existing subscriptions have a `NULL`
 reviews each one and explicitly establishes its current baseline. Never bulk
 derive that value from historical `starts_at`.
 
-The repository has no Supabase Cron/`pg_cron` job. The selected billing scheduler is a
-Cloudflare Worker at `workers/billing-cron/`, which is implemented but not deployed/configured. Do not enable automatic
-billing until the billing-anchor correction is deployed. After that, configure and deploy the Worker, then run
-its duplicate-charge preflight. Full setup and observability:
-[deployment.md](./deployment.md#daily-monthly-charge-scheduler). Do not point the
-Discord digest cron at the billing URL.
+Scheduled plan-based charges: dedicated `POST /api/admin/billing/autocharge-subscriptions`
+(cron secret, off until `SUBSCRIPTION_AUTOCHARGE_ENABLED` is true). The selected
+scheduler is the Cloudflare Worker at `workers/billing-cron/` (`0 12 * * *` UTC
+in config, **not deployed**). Manual owner/finance
+`POST /api/admin/billing/generate-subscription-charges` is unchanged. Full
+setup: [deployment.md](./deployment.md#daily-subscription-autocharge-scheduler).
+Do not point the Discord digest cron at the billing URL. Migration
+`20261201234420` also installs pg_cron job `generate_subscription_charges_daily`
+only when that extension exists; that path ignores the HTTP env flag.
 
 ### 5.3 RLS and roles
 

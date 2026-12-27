@@ -1,8 +1,9 @@
 /**
  * Admin billing routes (service-role Supabase RPCs).
  * Most routes assume requireAdmin middleware (x-admin-key).
- * generate-monthly-charges is registered on the admin-or-cron router so it
- * matches Discord notification auth (x-admin-key or x-cron-secret).
+ * generate-monthly-charges and autocharge-subscriptions are registered on the
+ * admin-or-cron router so they match Discord notification auth
+ * (x-admin-key or x-cron-secret).
  */
 
 import { parseIsoDate, parsePagination, parseUuid } from '../../lib/adminRequestValidation.js';
@@ -12,6 +13,11 @@ import { isMissingColumnError, registerBillingLedgerRoutes } from './billing-led
 import { registerBillingObligationRoutes } from './billing-obligations.js';
 import { registerBillingPlanRoutes } from './billing-plans.js';
 
+import {
+  isSubscriptionAutochargeEnabled,
+  notifySubscriptionAutocharge,
+  sumChargeCents,
+} from '../../lib/subscriptionAutocharge.js';
 import { BillingService } from '../../services/billing/BillingService.js';
 import {
   enrollSubscription,
@@ -1233,14 +1239,65 @@ export function registerAdminBillingRoutes(router, { supabase }) {
  * or x-cron-secret will be rejected.
  *
  * Duplicate charges for the same subscription period are prevented inside
- * generate_monthly_charges() and by the unique non-void subscription-period
- * index in migration 20260921185003. This handler does not insert charges.
+ * generate_monthly_charges() / generate_subscription_charges() and by unique
+ * period indexes. These handlers do not insert charges themselves.
  *
  * @param {import('express').Router} router
  * @param {{ supabase: import('@supabase/supabase-js').SupabaseClient | null }} ctx
  */
 export function registerAdminBillingCronRoutes(router, { supabase }) {
   const billingService = supabase ? new BillingService(supabase) : null;
+
+  router.post('/billing/autocharge-subscriptions', async (req, res) => {
+    const ranAt = new Date().toISOString();
+    const disabledBody = {
+      ok: true,
+      disabled: true,
+      ran_at: ranAt,
+      dry_run: false,
+      created: 0,
+      would_create: 0,
+      charge_ids: [],
+      charges: [],
+      total_cents: 0,
+    };
+    try {
+      if (!isSubscriptionAutochargeEnabled()) {
+        console.info('billing.autocharge_subscriptions.disabled', { ran_at: ranAt });
+        return res.json(disabledBody);
+      }
+      if (!billingService) return res.status(500).json({ ok: false, error: 'supabase_not_configured' });
+      const parsed = parseDryRunFlag(req.body?.dry_run, req.query?.dry_run);
+      if (!parsed.ok) return res.status(400).json({ ok: false, error: parsed.error });
+      const dryRun = parsed.value;
+      const charges = await billingService.generateSubscriptionCharges({ dryRun });
+      const chargeIds = charges.map((row) => row?.charge_id).filter(Boolean);
+      const totalCents = sumChargeCents(charges);
+      if (!dryRun) {
+        await notifySubscriptionAutocharge({ dryRun: false, charges });
+      }
+      console.info('billing.autocharge_subscriptions.succeeded', {
+        ran_at: ranAt,
+        dry_run: dryRun,
+        created: dryRun ? 0 : charges.length,
+        would_create: dryRun ? charges.length : 0,
+        total_cents: totalCents,
+      });
+      return res.json({
+        ok: true,
+        disabled: false,
+        ran_at: ranAt,
+        dry_run: dryRun,
+        created: dryRun ? 0 : charges.length,
+        would_create: dryRun ? charges.length : 0,
+        charge_ids: chargeIds,
+        charges,
+        total_cents: totalCents,
+      });
+    } catch (e) {
+      return sendDatabaseError(res, e, { context: 'billing.autocharge_subscriptions' });
+    }
+  });
 
   router.post('/billing/generate-monthly-charges', async (_req, res) => {
     const ranAt = new Date().toISOString();

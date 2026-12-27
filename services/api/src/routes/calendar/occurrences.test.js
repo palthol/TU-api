@@ -5,7 +5,7 @@ import { createCalendarRouter } from './index.js';
 
 const CLASS_ID = 'aaaaaaaa-1111-4111-8111-111111111111';
 
-function createClassesFixture(rows, { content = [], calls } = {}) {
+function createClassesFixture(rows, { content = [], sessions = [], bookings = [], calls } = {}) {
   return {
     from(table) {
       const state = { filters: [] };
@@ -14,23 +14,41 @@ function createClassesFixture(rows, { content = [], calls } = {}) {
           return api;
         },
         eq(col, val) {
-          state.filters.push({ col, val });
+          state.filters.push({ op: 'eq', col, val });
           calls?.push({ table, col, val });
+          return api;
+        },
+        in(col, val) {
+          state.filters.push({ op: 'in', col, val });
+          return api;
+        },
+        is(col, val) {
+          state.filters.push({ op: 'is', col, val });
           return api;
         },
         order() {
           return api;
         },
         then(resolve, reject) {
-          if (table !== 'classes' && table !== 'session_content') {
+          const tables = {
+            classes: rows,
+            session_content: content,
+            sessions,
+            bookings,
+          };
+          if (!Object.hasOwn(tables, table)) {
             return Promise.resolve({ data: null, error: { message: `unknown_table:${table}` } }).then(
               resolve,
               reject,
             );
           }
-          let data = table === 'classes' ? [...rows] : content.map((row) => ({ ...row }));
+          let data = tables[table].map((row) => ({ ...row }));
           for (const f of state.filters) {
-            data = data.filter((row) => row[f.col] === f.val);
+            if (f.op === 'eq') data = data.filter((row) => row[f.col] === f.val);
+            if (f.op === 'in') data = data.filter((row) => f.val.includes(row[f.col]));
+            if (f.op === 'is') {
+              data = data.filter((row) => (f.val === null ? row[f.col] == null : row[f.col] === f.val));
+            }
           }
           return Promise.resolve({ data, error: null }).then(resolve, reject);
         },
@@ -91,6 +109,8 @@ describe('GET /api/calendar/occurrences', () => {
       gym_date: '2026-11-09',
       starts_at: '2026-11-10T00:00:00.000Z',
       capacity: 12,
+      session_id: null,
+      open_spots: 12,
     });
     expect(res.body.occurrences.every((row) => row.name !== 'Hidden')).toBe(true);
     expect(res.body.occurrences.every((row) => !Object.hasOwn(row, 'content'))).toBe(true);
@@ -158,6 +178,36 @@ describe('GET /api/calendar/occurrences', () => {
       .set('authorization', 'Bearer test-token');
     expect(withBearer.status).toBe(200);
     expect(withBearer.body.ok).toBe(true);
+  });
+
+  it('attaches session_id and open spots when a class session is materialized', async () => {
+    const sessionId = 'ssssssss-1111-4111-8111-111111111111';
+    const supabase = createClassesFixture([mondayClass], {
+      sessions: [
+        {
+          id: sessionId,
+          class_id: CLASS_ID,
+          starts_at: '2026-11-10T00:00:00.000Z',
+          capacity: 12,
+          cancelled_at: null,
+        },
+      ],
+      bookings: [
+        { session_id: sessionId, status: 'booked' },
+        { session_id: sessionId, status: 'waitlisted' },
+        { session_id: sessionId, status: 'cancelled' },
+      ],
+    });
+    const res = await request(createApp(supabase, { rateLimit: false })).get('/api/calendar/occurrences');
+    expect(res.status).toBe(200);
+    expect(res.body.occurrences[0]).toMatchObject({
+      session_id: sessionId,
+      open_spots: 11,
+    });
+    expect(res.body.occurrences[1]).toMatchObject({
+      session_id: null,
+      open_spots: 12,
+    });
   });
 
   it('returns supabase_not_configured when the service-role client is missing', async () => {

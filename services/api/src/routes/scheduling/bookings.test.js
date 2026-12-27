@@ -5,7 +5,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createRequireAdmin } from '../../lib/requireAdmin.js';
 import { AUTH_METHOD } from '../../lib/staffAuth.js';
 import { ADMIN_SESSION_COOKIE_NAME, encryptAdminSession } from '../../lib/adminSession.js';
+import { postDiscordWebhook } from '../../services/discord.js';
 import { createAdminSchedulingV2Router } from './index.js';
+
+vi.mock('../../services/discord.js', () => ({
+  postDiscordWebhook: vi.fn(async () => {}),
+}));
 
 const ADMIN_KEY = 'test-admin-key-bookings';
 const SESSION_ID = 'aaaaaaaa-1111-4111-8111-111111111111';
@@ -18,21 +23,21 @@ const MISSING_SESSION = 'dddddddd-4444-4444-8444-444444444444';
 const MISSING_PARTICIPANT = 'eeeeeeee-5555-4555-8555-555555555555';
 
 const financeStaff = {
-  id: '11111111-1111-1111-1111-111111111111',
+  id: '11111111-1111-4111-8111-111111111111',
   email: 'finance@example.com',
   displayName: 'Finance',
   role: 'finance',
   authMethod: AUTH_METHOD.STAFF_KEY,
-  actorLabel: 'staff:11111111-1111-1111-1111-111111111111',
+  actorLabel: 'staff:11111111-1111-4111-8111-111111111111',
 };
 
 const deskStaff = {
-  id: '22222222-2222-2222-2222-222222222222',
+  id: '22222222-2222-4222-8222-222222222222',
   email: 'desk@example.com',
   displayName: 'Desk',
   role: 'front_desk',
   authMethod: AUTH_METHOD.STAFF_KEY,
-  actorLabel: 'staff:22222222-2222-2222-2222-222222222222',
+  actorLabel: 'staff:22222222-2222-4222-8222-222222222222',
 };
 
 const LATE_CANCEL_MS = 3 * 60 * 60 * 1000;
@@ -52,6 +57,7 @@ function createBookingFixture() {
   const classes = new Map();
   const participants = new Map();
   const bookings = new Map();
+  const waivers = new Map();
 
   function clone(row) {
     return row ? { ...row } : null;
@@ -72,7 +78,7 @@ function createBookingFixture() {
     return null;
   }
 
-  function bookSession({ p_session_id, p_participant_id, p_actor }) {
+  function bookSession({ p_session_id, p_participant_id, p_actor, p_staff_user_id, p_override }) {
     const session = sessions.get(p_session_id);
     if (!session) return rpcError('session_not_found');
     if (session.cancelled_at) return rpcError('booking_closed');
@@ -100,15 +106,20 @@ function createBookingFixture() {
       no_show_at: null,
       promoted_at: null,
       created_by: p_actor ?? null,
+      booked_by: p_staff_user_id ?? null,
       cancelled_by: null,
+      cancelled_by_label: null,
       checked_in_by: null,
+      checked_in_by_label: null,
       no_show_by: null,
+      no_show_by_label: null,
+      credit_state: status === 'waitlisted' || p_override === true ? 'none' : 'none',
     };
     bookings.set(row.id, row);
     return { data: clone(row), error: null };
   }
 
-  function cancelBooking({ p_booking_id, p_actor }) {
+  function cancelBooking({ p_booking_id, p_actor, p_staff_user_id }) {
     const row = bookings.get(p_booking_id);
     if (!row) return rpcError('booking_not_found');
     if (row.status === 'cancelled' || row.status === 'late_cancelled') {
@@ -125,7 +136,8 @@ function createBookingFixture() {
       ...row,
       status,
       cancelled_at: now.toISOString(),
-      cancelled_by: p_actor ?? null,
+      cancelled_by: p_staff_user_id ?? null,
+      cancelled_by_label: p_actor ?? null,
       updated_at: now.toISOString(),
     };
     bookings.set(row.id, updated);
@@ -152,7 +164,7 @@ function createBookingFixture() {
     return { data: { booking: clone(updated), promoted: clone(promoted) }, error: null };
   }
 
-  function checkIn({ p_booking_id, p_actor }) {
+  function checkIn({ p_booking_id, p_actor, p_staff_user_id }) {
     const row = bookings.get(p_booking_id);
     if (!row) return rpcError('booking_not_found');
     if (row.status === 'attended') return { data: clone(row), error: null };
@@ -162,14 +174,15 @@ function createBookingFixture() {
       ...row,
       status: 'attended',
       checked_in_at: now,
-      checked_in_by: p_actor ?? null,
+      checked_in_by: p_staff_user_id ?? null,
+      checked_in_by_label: p_actor ?? null,
       updated_at: now,
     };
     bookings.set(row.id, updated);
     return { data: clone(updated), error: null };
   }
 
-  function markNoShow({ p_booking_id, p_actor }) {
+  function markNoShow({ p_booking_id, p_actor, p_staff_user_id }) {
     const row = bookings.get(p_booking_id);
     if (!row) return rpcError('booking_not_found');
     if (row.status === 'no_show') return { data: clone(row), error: null };
@@ -182,7 +195,8 @@ function createBookingFixture() {
       ...row,
       status: 'no_show',
       no_show_at: now,
-      no_show_by: p_actor ?? null,
+      no_show_by: p_staff_user_id ?? null,
+      no_show_by_label: p_actor ?? null,
       updated_at: now,
     };
     bookings.set(row.id, updated);
@@ -203,6 +217,7 @@ function createBookingFixture() {
       if (table === 'classes') return [...classes.values()];
       if (table === 'participants') return [...participants.values()];
       if (table === 'bookings') return [...bookings.values()];
+      if (table === 'waivers') return [...waivers.values()];
       return [];
     }
 
@@ -216,7 +231,13 @@ function createBookingFixture() {
     }
 
     const run = () => {
-      if (table !== 'sessions' && table !== 'classes' && table !== 'participants' && table !== 'bookings') {
+      if (
+        table !== 'sessions' &&
+        table !== 'classes' &&
+        table !== 'participants' &&
+        table !== 'bookings' &&
+        table !== 'waivers'
+      ) {
         return { data: null, error: { message: `unknown_table:${table}` } };
       }
       let rows = applyFilters(rowsFor());
@@ -251,6 +272,10 @@ function createBookingFixture() {
       },
       range(from, to) {
         state.range = { from, to };
+        return api;
+      },
+      limit(n) {
+        state.range = { from: 0, to: Math.max(0, Number(n) - 1) };
         return api;
       },
       maybeSingle() {
@@ -308,6 +333,10 @@ function createBookingFixture() {
         ...extra,
       });
     },
+    seedWaiver(participantId) {
+      const id = randomUUID();
+      waivers.set(id, { id, participant_id: participantId, signed_at_utc: nowIso() });
+    },
     seedDefaultRoster() {
       this.seedClass();
       this.seedSession();
@@ -346,6 +375,9 @@ describe('admin scheduling-v2 bookings', () => {
 
   afterEach(() => {
     vi.useRealTimers();
+    vi.unstubAllEnvs();
+    postDiscordWebhook.mockReset();
+    postDiscordWebhook.mockImplementation(async () => {});
     process.env.ADMIN_API_KEY = previousAdminKey;
     process.env.SESSION_SECRET = previousSessionSecret;
     process.env.ADMIN_EMAIL = previousAdminEmail;
@@ -379,6 +411,7 @@ describe('admin scheduling-v2 bookings', () => {
     expect(first.status).toBe(200);
     expect(first.body.booking.status).toBe('booked');
     expect(first.body.booking.created_by).toBe('legacy_shared_key');
+    expect(first.body.booking.booked_by).toBeNull();
 
     const second = await request(app)
       .post(`/api/admin/scheduling-v2/sessions/${SESSION_ID}/bookings`)
@@ -508,6 +541,41 @@ describe('admin scheduling-v2 bookings', () => {
     expect(roster.body.rows.find((row) => row.participant_id === PAT_4).status).toBe('waitlisted');
   });
 
+  it('posts a first-name Discord notice on waitlist promotion and stays 200 if Discord fails', async () => {
+    vi.stubEnv('DISCORD_WEBHOOK_URL', 'https://example.invalid/test-only');
+    const supabase = createBookingFixture();
+    supabase.seedDefaultRoster();
+    const app = createApp({ requireAdmin: createRequireAdmin(), supabase });
+
+    const booked = [];
+    for (const participantId of [PAT_1, PAT_2, PAT_3, PAT_4]) {
+      const res = await request(app)
+        .post(`/api/admin/scheduling-v2/sessions/${SESSION_ID}/bookings`)
+        .set('x-admin-key', ADMIN_KEY)
+        .send({ participant_id: participantId });
+      booked.push(res.body.booking);
+    }
+
+    const cancelled = await request(app)
+      .post(`/api/admin/scheduling-v2/bookings/${booked[0].id}/cancel`)
+      .set('x-admin-key', ADMIN_KEY);
+    expect(cancelled.status).toBe(200);
+    expect(cancelled.body.promoted.participant_id).toBe(PAT_3);
+    expect(postDiscordWebhook).toHaveBeenCalledTimes(1);
+    const content = postDiscordWebhook.mock.calls[0][1];
+    expect(content).toContain('Pat');
+    expect(content).toContain('Class 1');
+    expect(content).not.toContain('Three');
+    expect(content).not.toContain(PAT_3);
+
+    postDiscordWebhook.mockRejectedValueOnce(new Error('discord_http_500: boom'));
+    const second = await request(app)
+      .post(`/api/admin/scheduling-v2/bookings/${booked[1].id}/cancel`)
+      .set('x-admin-key', ADMIN_KEY);
+    expect(second.status).toBe(200);
+    expect(second.body.promoted.participant_id).toBe(PAT_4);
+  });
+
   it('marks late_cancelled at exactly 3 elapsed hours, including a DST-adjacent start', async () => {
     const supabase = createBookingFixture();
     supabase.seedClass();
@@ -571,12 +639,44 @@ describe('admin scheduling-v2 bookings', () => {
     expect(checkedIn.status).toBe(200);
     expect(checkedIn.body.booking.status).toBe('attended');
     expect(checkedIn.body.booking.checked_in_at).toBeTruthy();
+    expect(checkedIn.body.booking.checked_in_by).toBe('legacy_shared_key');
+    expect(checkedIn.body.waiver_warning).toBe(true);
 
     const waitlistCheckIn = await request(app)
       .post(`/api/admin/scheduling-v2/bookings/${waitlisted.body.booking.id}/check-in`)
       .set('x-admin-key', ADMIN_KEY);
     expect(waitlistCheckIn.status).toBe(409);
     expect(waitlistCheckIn.body).toEqual({ ok: false, error: 'not_booked' });
+  });
+
+  it('warns on check-in when there is no waiver and does not block when there is one', async () => {
+    const supabase = createBookingFixture();
+    supabase.seedDefaultRoster();
+    supabase.seedWaiver(PAT_2);
+    const app = createApp({ requireAdmin: createRequireAdmin(), supabase });
+
+    const without = await request(app)
+      .post(`/api/admin/scheduling-v2/sessions/${SESSION_ID}/bookings`)
+      .set('x-admin-key', ADMIN_KEY)
+      .send({ participant_id: PAT_1 });
+    const withWaiver = await request(app)
+      .post(`/api/admin/scheduling-v2/sessions/${SESSION_ID}/bookings`)
+      .set('x-admin-key', ADMIN_KEY)
+      .send({ participant_id: PAT_2 });
+
+    const warned = await request(app)
+      .post(`/api/admin/scheduling-v2/bookings/${without.body.booking.id}/check-in`)
+      .set('x-admin-key', ADMIN_KEY);
+    expect(warned.status).toBe(200);
+    expect(warned.body.booking.status).toBe('attended');
+    expect(warned.body.waiver_warning).toBe(true);
+
+    const okWaiver = await request(app)
+      .post(`/api/admin/scheduling-v2/bookings/${withWaiver.body.booking.id}/check-in`)
+      .set('x-admin-key', ADMIN_KEY);
+    expect(okWaiver.status).toBe(200);
+    expect(okWaiver.body.booking.status).toBe('attended');
+    expect(okWaiver.body.waiver_warning).toBe(false);
   });
 
   it('marks no-show after the session starts and rejects it before', async () => {
@@ -706,6 +806,7 @@ describe('admin scheduling-v2 bookings', () => {
     expect(desk.status).toBe(200);
     expect(desk.body.booking.status).toBe('booked');
     expect(desk.body.booking.created_by).toBe(deskStaff.actorLabel);
+    expect(desk.body.booking.booked_by).toBe(deskStaff.id);
   });
 
   it('accepts a cookie session and requires a CSRF origin on writes', async () => {
@@ -759,5 +860,62 @@ describe('admin scheduling-v2 bookings', () => {
       .set('x-admin-key', ADMIN_KEY);
     expect(res.status).toBe(500);
     expect(res.body).toEqual({ ok: false, error: 'supabase_not_configured' });
+  });
+
+  it('passes override=true to book_session', async () => {
+    const rpcCalls = [];
+    const supabase = {
+      rpc: async (name, args) => {
+        rpcCalls.push({ name, args });
+        return {
+          data: {
+            id: randomUUID(),
+            session_id: args.p_session_id,
+            participant_id: args.p_participant_id,
+            status: 'booked',
+            credit_state: 'none',
+            created_at: nowIso(),
+            updated_at: nowIso(),
+            cancelled_at: null,
+            checked_in_at: null,
+            no_show_at: null,
+            promoted_at: null,
+            created_by: args.p_actor ?? null,
+            booked_by: args.p_staff_user_id ?? null,
+            cancelled_by: null,
+            cancelled_by_label: null,
+            checked_in_by: null,
+            checked_in_by_label: null,
+            no_show_by: null,
+            no_show_by_label: null,
+          },
+          error: null,
+        };
+      },
+    };
+    const app = createApp({ requireAdmin: createRequireAdmin(), supabase });
+    const res = await request(app)
+      .post(`/api/admin/scheduling-v2/sessions/${SESSION_ID}/bookings`)
+      .set('x-admin-key', ADMIN_KEY)
+      .send({ participant_id: PAT_1, override: true });
+    expect(res.status).toBe(200);
+    expect(res.body.booking.credit_state).toBe('none');
+    expect(rpcCalls[0]).toMatchObject({
+      name: 'book_session',
+      args: { p_participant_id: PAT_1, p_override: true },
+    });
+  });
+
+  it('maps no_credit to HTTP 409', async () => {
+    const supabase = {
+      rpc: async () => ({ data: null, error: { message: 'no_credit' } }),
+    };
+    const app = createApp({ requireAdmin: createRequireAdmin(), supabase });
+    const res = await request(app)
+      .post(`/api/admin/scheduling-v2/sessions/${SESSION_ID}/bookings`)
+      .set('x-admin-key', ADMIN_KEY)
+      .send({ participant_id: PAT_1 });
+    expect(res.status).toBe(409);
+    expect(res.body).toEqual({ ok: false, error: 'no_credit' });
   });
 });
