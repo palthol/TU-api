@@ -62,6 +62,10 @@ assert.ok(PGRST201_READ_PATHS.includes('/api/admin/billing/subscriptions/current
 assert.ok(checks.find((c) => c.name === 'subscriptions-current').path.includes(participantId));
 assert.ok(checks.find((c) => c.name === 'bookings').path.includes(sessionId));
 assert.ok(checks.find((c) => c.name === 'class-credits').path.includes(participantId));
+assert.ok(
+  checks.find((c) => c.name === 'class-credits').path.includes(`session_id=${sessionId}`),
+  'class-credits must pin the seeded session week, not the current gym week',
+);
 assert.ok(checks.find((c) => c.name === 'class-credits-unlimited').path.includes(unlimitedParticipantId));
 assert.equal(checks.find((c) => c.name === 'check-in-waiver-warning').method, 'POST');
 assert.ok(checks.find((c) => c.name === 'check-in-waiver-warning').path.includes(bookingId));

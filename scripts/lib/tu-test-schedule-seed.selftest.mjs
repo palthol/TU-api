@@ -2,6 +2,11 @@
  * Offline checks for scheduling seed fixtures. No network. No production writes.
  */
 import assert from 'node:assert/strict';
+import {
+  addDaysToIsoDate,
+  isoWeekdayFromIsoDate,
+  nyWeekStart,
+} from '../../services/api/src/lib/gymTime.js';
 import { TU_TEST_DISPLAY_PREFIX, tuTestEmail } from './tu-test-data.mjs';
 import {
   MIN_BOOKING_PEOPLE,
@@ -32,5 +37,17 @@ for (const cls of catalog) {
 }
 
 assert.ok(tuTestEmail(`${runId}-db-0`).endsWith('@tu-test.invalid'));
+
+// Tuesday 2026-12-15 ET: "today" through +27 starts mid-week, so the first
+// Monday class is 2026-12-21 (next gym week). Seed from nyWeekStart instead.
+const tuesdayUtc = new Date('2026-12-15T18:00:00.000Z');
+assert.equal(isoWeekdayFromIsoDate('2026-12-15'), 2);
+assert.equal(nyWeekStart(tuesdayUtc), '2026-12-14');
+const firstMondayOnOrAfterTuesday = addDaysToIsoDate(
+  '2026-12-15',
+  (1 - isoWeekdayFromIsoDate('2026-12-15') + 7) % 7,
+);
+assert.equal(firstMondayOnOrAfterTuesday, '2026-12-21');
+assert.notEqual(firstMondayOnOrAfterTuesday, nyWeekStart(tuesdayUtc));
 
 console.log('tu-test-schedule-seed.selftest: ok');

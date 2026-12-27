@@ -56,7 +56,7 @@ export function buildAdminReadChecks({
     },
     {
       name: 'class-credits',
-      path: `/api/admin/scheduling-v2/participants/${encodeURIComponent(participantId)}/credits`,
+      path: `/api/admin/scheduling-v2/participants/${encodeURIComponent(participantId)}/credits?session_id=${encodeURIComponent(sessionId)}`,
     },
     bookingId
       ? {
