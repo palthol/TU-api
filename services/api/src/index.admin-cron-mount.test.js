@@ -29,6 +29,7 @@ function createApp() {
   const adminCronRouter = express.Router();
   const requireAdminOrCron = createRequireAdminOrCron(requireAdmin);
   adminCronRouter.use('/billing/generate-monthly-charges', requireAdminOrCron);
+  adminCronRouter.use('/billing/autocharge-subscriptions', requireAdminOrCron);
   registerAdminBillingCronRoutes(adminCronRouter, { supabase });
 
   // Match production mount order expectations: cron-capable routes must be reachable.
@@ -41,12 +42,15 @@ function createApp() {
 describe('admin router mount order (cron vs admin-key)', () => {
   let previousAdminKey;
   let previousCronSecret;
+  let previousFlag;
 
   beforeEach(() => {
     previousAdminKey = process.env.ADMIN_API_KEY;
     previousCronSecret = process.env.CRON_SECRET;
+    previousFlag = process.env.SUBSCRIPTION_AUTOCHARGE_ENABLED;
     process.env.ADMIN_API_KEY = ADMIN_KEY;
     process.env.CRON_SECRET = CRON_SECRET;
+    delete process.env.SUBSCRIPTION_AUTOCHARGE_ENABLED;
   });
 
   afterEach(() => {
@@ -54,6 +58,8 @@ describe('admin router mount order (cron vs admin-key)', () => {
     else process.env.ADMIN_API_KEY = previousAdminKey;
     if (previousCronSecret === undefined) delete process.env.CRON_SECRET;
     else process.env.CRON_SECRET = previousCronSecret;
+    if (previousFlag === undefined) delete process.env.SUBSCRIPTION_AUTOCHARGE_ENABLED;
+    else process.env.SUBSCRIPTION_AUTOCHARGE_ENABLED = previousFlag;
   });
 
   it('accepts cron-secret for cron routes but rejects cron-secret for admin-only routes', async () => {
@@ -71,6 +77,14 @@ describe('admin router mount order (cron vs admin-key)', () => {
       charges: [],
     });
     expect(supabase.rpc).toHaveBeenCalledWith('generate_monthly_charges');
+
+    const autochargeDisabled = await request(app)
+      .post('/api/admin/billing/autocharge-subscriptions')
+      .set('x-cron-secret', CRON_SECRET);
+    expect(autochargeDisabled.status).toBe(200);
+    expect(autochargeDisabled.body.ok).toBe(true);
+    expect(autochargeDisabled.body.disabled).toBe(true);
+    expect(autochargeDisabled.body.created).toBe(0);
 
     const cronDenied = await request(app)
       .post('/api/admin/billing/admin-only')

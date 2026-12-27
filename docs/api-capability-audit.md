@@ -202,7 +202,7 @@ From `0001_foundation_schema.sql` and later views:
 | `private_usage`, `entitlement_credits`, `access_overrides` | Private minutes, bonuses, overrides |
 | `plan_entitlements`, `subscriptions` | What a member is allowed to attend |
 
-**DB helpers called from API routes:** `can_attend_group_session(participant_id, session_label)` on attendance upsert (optional entitlement enforcement). `generate_monthly_charges()` is still manual/future automation only.
+**DB helpers called from API routes:** `can_attend_group_session(participant_id, session_label)` on attendance upsert (optional entitlement enforcement). `generate_subscription_charges()` is callable from owner/finance HTTP and from cron `POST /api/admin/billing/autocharge-subscriptions` (off until `SUBSCRIPTION_AUTOCHARGE_ENABLED`). Obligation `generate_monthly_charges()` is still manual/future automation only.
 
 ### 4.3 API touchpoints for scheduling
 

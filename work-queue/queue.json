@@ -171,6 +171,37 @@
       "brief": "work-queue/tasks/API-AUTO-005.md"
     },
     {
+      "id": "BILL-1",
+      "lane": "automation",
+      "status": "done",
+      "depends_on": ["API-AUTO-003", "API-AUTO-004"],
+      "production_writes": false,
+      "brief": "work-queue/tasks/BILL-1.md",
+      "allowed_paths": [
+        "services/api/src/routes/admin/billing.js",
+        "services/api/src/index.js",
+        "services/api/src/index.admin-cron-mount.test.js",
+        "services/api/src/lib/subscriptionAutocharge.js",
+        "services/api/src/lib/subscriptionAutocharge.test.js",
+        "services/api/src/lib/staffAuth.test.js",
+        "services/api/src/routes/admin/generate-autocharge-subscriptions.test.js",
+        "services/api/.env.example",
+        "workers/billing-cron/",
+        "docs/admin-api.md",
+        "docs/current-state.md",
+        "docs/use-guide.md",
+        "docs/deployment.md",
+        "docs/database-overview.md",
+        "docs/api-capability-audit.md",
+        "docs/recurring-billing-obligations.md",
+        "AGENTS.md",
+        "work-queue/tasks/BILL-1.md",
+        "work-queue/claims/BILL-1.md",
+        "work-queue/queue.json",
+        "work-queue/README.md"
+      ]
+    },
+    {
       "id": "API-BILL-001",
       "lane": "backend",
       "status": "in_progress",

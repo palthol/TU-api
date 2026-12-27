@@ -290,6 +290,7 @@ app.use(
 
 const adminCronRouter = express.Router();
 adminCronRouter.use('/billing/generate-monthly-charges', requireAdminOrCron);
+adminCronRouter.use('/billing/autocharge-subscriptions', requireAdminOrCron);
 adminCronRouter.use('/notifications', requireAdminOrCron);
 registerAdminBillingCronRoutes(adminCronRouter, { supabase });
 registerAdminNotificationRoutes(adminCronRouter, { supabase });

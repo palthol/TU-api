@@ -35,6 +35,7 @@ describe('staffAuth helpers', () => {
     expect(roleAllowsRequest('finance', 'POST', '/billing/record-payment')).toBe(true);
     expect(roleAllowsRequest('finance', 'POST', '/billing/generate-monthly-charges')).toBe(true);
     expect(roleAllowsRequest('finance', 'POST', '/billing/generate-subscription-charges')).toBe(true);
+    expect(roleAllowsRequest('finance', 'POST', '/billing/autocharge-subscriptions')).toBe(true);
     expect(roleAllowsRequest('finance', 'POST', '/scheduling/sessions')).toBe(false);
     expect(roleAllowsRequest('finance', 'GET', '/staff')).toBe(false);
     expect(roleAllowsRequest('finance', 'GET', '/auth/me')).toBe(true);
@@ -55,6 +56,7 @@ describe('staffAuth helpers', () => {
     expect(roleAllowsRequest('front_desk', 'POST', '/billing/payment-refunds')).toBe(false);
     expect(roleAllowsRequest('front_desk', 'POST', '/billing/generate-monthly-charges')).toBe(false);
     expect(roleAllowsRequest('front_desk', 'POST', '/billing/generate-subscription-charges')).toBe(false);
+    expect(roleAllowsRequest('front_desk', 'POST', '/billing/autocharge-subscriptions')).toBe(false);
     expect(roleAllowsRequest('front_desk', 'POST', '/participants/merge')).toBe(false);
     expect(roleAllowsRequest('front_desk', 'POST', '/participants/placeholders')).toBe(true);
     expect(roleAllowsRequest('finance', 'POST', '/participants/placeholders')).toBe(false);

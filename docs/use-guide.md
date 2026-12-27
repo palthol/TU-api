@@ -41,7 +41,9 @@ A single-operator guide for **building**, **maintaining**, and **using** this ap
   - `ADMIN_API_KEY` (required for `/api/admin/*` and the on-demand PDF route)
   - Optional: `PORT`, `ALLOWED_ORIGIN` (defaults to `*` when unset), `CRON_SECRET`
     (required on the API **and** the Render cron job once Discord digest is
-    scheduled; header `x-cron-secret`), `DISCORD_WEBHOOK_URL` (API service only),
+    scheduled, and on the Cloudflare billing Worker once autocharge is deployed;
+    header `x-cron-secret`), `SUBSCRIPTION_AUTOCHARGE_ENABLED` (default off;
+    dedicated autocharge route no-ops until true), `DISCORD_WEBHOOK_URL` (API service only),
     `SLACK_WEBHOOK_URL`, Cloudflare viewer vars
     (`CF_ACCESS_TEAM_DOMAIN`, `CF_ACCESS_AUD`, `WAIVER_VIEWER_DEV_BYPASS`,
     `WAIVER_VIEWER_ALLOWED_EMAILS`), storage (`SIGNATURES_BUCKET`, `WAIVERS_BUCKET`),
@@ -268,12 +270,15 @@ date and does not generate prior months. Existing subscriptions have a `NULL`
 reviews each one and explicitly establishes its current baseline. Never bulk
 derive that value from historical `starts_at`.
 
-The repository has no Supabase Cron/`pg_cron` job. The selected billing scheduler is a
-Cloudflare Worker at `workers/billing-cron/`, which is implemented but not deployed/configured. Do not enable automatic
-billing until the billing-anchor correction is deployed. After that, configure and deploy the Worker, then run
-its duplicate-charge preflight. Full setup and observability:
-[deployment.md](./deployment.md#daily-monthly-charge-scheduler). Do not point the
-Discord digest cron at the billing URL.
+Scheduled plan-based charges: dedicated `POST /api/admin/billing/autocharge-subscriptions`
+(cron secret, off until `SUBSCRIPTION_AUTOCHARGE_ENABLED` is true). The selected
+scheduler is the Cloudflare Worker at `workers/billing-cron/` (`0 12 * * *` UTC
+in config, **not deployed**). Manual owner/finance
+`POST /api/admin/billing/generate-subscription-charges` is unchanged. Full
+setup: [deployment.md](./deployment.md#daily-subscription-autocharge-scheduler).
+Do not point the Discord digest cron at the billing URL. Migration
+`20261201234420` also installs pg_cron job `generate_subscription_charges_daily`
+only when that extension exists; that path ignores the HTTP env flag.
 
 ### 5.3 RLS and roles
 
